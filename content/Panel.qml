@@ -76,6 +76,13 @@ Item {
         if (root.pluginApi)
             root.pluginApi.saveSetting(key, value);
     }
+    function clone(o) {
+        return JSON.parse(JSON.stringify(o));
+    }
+    // a stored 0 is a real coordinate; only a missing value is empty
+    function coordText(v) {
+        return (v === undefined || v === null) ? "" : String(v);
+    }
     function activeMasjid() {
         return root.service ? root.service.activeMasjid : null;
     }
@@ -97,8 +104,7 @@ Item {
         var v = Math.max(-30, Math.min(30, root.offsetValue(key) + delta));
         var m = root.activeMasjid();
         if (m) {
-            var copy = {};
-            for (var k in m) copy[k] = m[k];
+            var copy = root.clone(m);
             var offs = {};
             offs.fajr = Number(m.offsets && m.offsets.fajr) || 0;
             offs.sunrise = Number(m.offsets && m.offsets.sunrise) || 0;
@@ -119,21 +125,22 @@ Item {
     }
     function latValue() {
         var m = root.activeMasjid();
-        return m ? String(m.lat || "") : String(root.sVal("latitude", ""));
+        return m ? root.coordText(m.lat) : String(root.sVal("latitude", ""));
     }
     function lonValue() {
         var m = root.activeMasjid();
-        return m ? String(m.lon || "") : String(root.sVal("longitude", ""));
+        return m ? root.coordText(m.lon) : String(root.sVal("longitude", ""));
     }
     function saveField(key, text) {
         var m = root.activeMasjid();
         if (!m) {
             // the flat settings keep their own names
-            root.save(key === "name" ? "placeName" : key === "lat" ? "latitude" : "longitude", text);
+            root.save(key === "name" ? "placeName"
+                    : key === "lat" ? "latitude"
+                    : key === "lon" ? "longitude" : key, text);
             return;
         }
-        var copy = {};
-        for (var k in m) copy[k] = m[k];
+        var copy = root.clone(m);
         copy[key] = text;
         root.service.updateMasjid(copy);
     }
@@ -175,10 +182,12 @@ Item {
             return;
         }
         var name = String(root.placeValue()).trim() || "My masjid";
-        var id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        var editing = root.activeMasjid();
+        var id = (editing && editing.id) ? String(editing.id)
+                                        : name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
         if (id === "")
             id = "masjid-" + new Date().getTime();
-        svc.putMasjid({
+        var saved = svc.putMasjid({
             id: id, name: name, lat: latText, lon: lonText,
             method: fit.method,
             asr: fit.asr === 2 ? "hanafi" : "standard",
@@ -190,6 +199,10 @@ Item {
                 asr: fit.offsets.asr, maghrib: fit.offsets.maghrib, isha: fit.offsets.isha
             }
         });
+        if (!saved) {
+            root.calMsg = "Could not save the masjid — reopen settings and try again.";
+            return;
+        }
         root.calGood = true;
         root.calMsg = fit.model === "angles"
             ? "Matched your masjid's own angles (Fajr " + fit.fajrAngle + "°, Isha " + fit.ishaAngle + "°)."
@@ -222,10 +235,29 @@ Item {
             return root.service ? root.service.cityName : "Custom masjid";
         return root.labelOf(root.service ? root.service.cityOptions : [], id);
     }
-    function methodValue() {
+    function liveMethod() {
         var m = root.activeMasjid();
-        var id = m ? String(m.method || "isna") : root.sVal("method", "auto");
-        return root.labelOf(root.service ? root.service.methodOptions : [], id);
+        return m ? String(m.method || "isna") : String(root.sVal("method", "auto"));
+    }
+    function methodValue() {
+        return root.labelOf(root.service ? root.service.methodOptions : [], root.liveMethod());
+    }
+    // switching the method must also drop the angles a calibration solved, or
+    // the new method appears to do nothing
+    function saveMethod(value) {
+        var m = root.activeMasjid();
+        if (m) {
+            var copy = root.clone(m);
+            copy.method = value;
+            copy.fajrAngle = 0;
+            copy.ishaAngle = 0;
+            copy.ishaInterval = 0;
+            root.service.updateMasjid(copy);
+            return;
+        }
+        root.save("method", value);
+        root.save("fajrAngle", 0);
+        root.save("ishaAngle", 0);
     }
     function asrValue() {
         var m = root.activeMasjid();
@@ -1287,13 +1319,13 @@ Item {
                     options: root.picker === "city"
                         ? (root.service ? root.service.masjidOptions.concat(root.service.cityOptions) : [])
                         : (root.service ? root.service.methodOptions : [])
-                    current: root.picker === "city" ? root.sVal("city", "auto") : root.sVal("method", "auto")
+                    current: root.picker === "city" ? root.sVal("city", "auto") : root.liveMethod()
                     onPicked: function (value) {
                         var isCity = root.picker === "city";
                         if (!isCity) {
                             // a saved masjid owns its method; the flat setting is
                             // what a custom location uses
-                            root.saveField("method", value);
+                            root.saveMethod(value);
                             root.picker = "";
                             return;
                         }
@@ -1433,8 +1465,13 @@ Item {
                             TapHandler {
                                 onTapped: {
                                     var m = root.activeMasjid();
-                                    if (m)
-                                        root.service.dropMasjid(m.id);
+                                    if (!m)
+                                        return;
+                                    root.service.dropMasjid(m.id);
+                                    root.calMsg = "";
+                                    root.calGood = false;
+                                    root.calTimes = ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" });
+                                    root.picker = "";
                                 }
                             }
                             Hit {}

@@ -49,7 +49,6 @@ Item {
     property real qiblaDeg: 0
     property string holidayToday: ""
     property string nextHolidayText: ""
-    property int nextHolidayDays: 0
     property bool holidaySoon: false
     property var weekRows: []
     property var monthRows: []
@@ -161,9 +160,10 @@ Item {
     }
     function putMasjid(entry) {
         if (!entry || !entry.id || !svc.pluginApi)
-            return;
+            return false;
         svc.updateMasjid(entry);
         svc.pluginApi.saveSetting("city", "masjid:" + entry.id);
+        return true;
     }
     function dropMasjid(id) {
         if (!svc.pluginApi)
@@ -184,7 +184,7 @@ Item {
         return PT.fit({
             year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
             lat: lat, lon: lon,
-            tzHours: -new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTimezoneOffset() / 60,
+            tzHours: svc.tzHoursFor(d),
             method: svc.methodId,
             observed: observed
         });
@@ -207,6 +207,12 @@ Item {
         rebuild();
     }
 
+    // the offset of this date at local noon (a midnight sample is wrong on a
+    // daylight-saving change day)
+    function tzHoursFor(date) {
+        return -new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTimezoneOffset() / 60;
+    }
+
     function timesFor(date, lat, lon, method, asr, highLat, offsets) {
         var hijri = H.toHijri(date.getFullYear(), date.getMonth() + 1, date.getDate(), hijriAdjust);
         return PT.times({
@@ -217,7 +223,7 @@ Item {
             day: date.getDate(),
             lat: lat,
             lon: lon,
-            tzHours: -new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTimezoneOffset() / 60,
+            tzHours: svc.tzHoursFor(date),
             method: method,
             fajrAngle: svc.angleFajr > 0 ? svc.angleFajr : null,
             ishaAngle: (svc.ishaInterval > 0 || svc.angleIsha <= 0) ? null : svc.angleIsha,
@@ -383,8 +389,8 @@ Item {
             ? (isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180)
             : !customCity;
         if (hasCoords && !coordsOk) {
-            lat = city.lat;
-            lon = city.lon;
+            lat = fallbackCity.lat;
+            lon = fallbackCity.lon;
         }
         svc.cityHint = masjid ? (coordsOk ? "" : "This masjid's coordinates are invalid")
                      : !timezoneReady && !customCity ? ""
@@ -475,7 +481,6 @@ Item {
         svc.holidayRows = hrows;
         svc.holidayToday = H.holidayFor(hijri) || "";
         var followingHoliday = H.nextHoliday(y, m, d, 400, svc.hijriAdjust);
-        svc.nextHolidayDays = followingHoliday ? followingHoliday.inDays : 0;
         svc.holidaySoon = svc.holidayToday !== "" || (!!followingHoliday && followingHoliday.inDays <= 7);
         svc.nextHolidayText = followingHoliday
             ? followingHoliday.name + " in " + followingHoliday.inDays + " day" + (followingHoliday.inDays === 1 ? "" : "s")
