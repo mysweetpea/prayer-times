@@ -536,10 +536,6 @@ Item {
         updateClock(date);
     }
 
-    // TEMP probe
-    Timer { interval: 2000; running: true; repeat: false
-            onTriggered: if (pluginApi && pluginApi.openPanel) pluginApi.openPanel() }
-
     onStChanged: rebuild()
     Component.onCompleted: rebuild()
 
