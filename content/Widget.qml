@@ -12,7 +12,7 @@ Item {
     property real widthBudget: 220
     property bool active: false
 
-    readonly property var service: pluginApi ? pluginApi.mainInstance : null
+    readonly property var service: (pluginApi && pluginApi.mainInstance) ? pluginApi.mainInstance : null
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
     readonly property bool hasTimes: service !== null && service.today && service.rows && service.rows.length > 0
     readonly property string displayMode: s("display", "full")
@@ -114,6 +114,6 @@ Item {
     }
 
     TapHandler {
-        onTapped: if (root.pluginApi) root.pluginApi.togglePanel()
+        onTapped: if (root.pluginApi && root.pluginApi.togglePanel) root.pluginApi.togglePanel()
     }
 }

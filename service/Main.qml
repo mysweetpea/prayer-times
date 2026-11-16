@@ -44,7 +44,8 @@ Item {
     readonly property var prayerLabels: ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
     readonly property var prayerShortLabels: ["FAJR", "SUNRISE", "DHUHR", "ASR", "MAGHRIB", "ISHA"]
     property var rows: []
-    property string nightText: ""
+    property string nightMidnight: ""
+    property string nightThird: ""
     property string qiblaText: ""
     property real qiblaDeg: 0
     property string holidayToday: ""
@@ -57,9 +58,7 @@ Item {
     property bool clock24: false
     property int hijriAdjust: 0
 
-    // settings surface: what the panel's pickers list, and what is currently on
-    readonly property string configuredCity: s("city", "auto")
-    readonly property string configuredMethod: s("method", "auto")
+    // settings surface: what the panel's pickers list, and the resolved method
     property string methodId: "isna"        // effective, after "auto" resolves
     readonly property var cityOptions: {
         var out = [
@@ -101,7 +100,9 @@ Item {
 
     function s(key, dflt) {
         var v = st[key];
-        return (v === undefined || v === "") ? dflt : v;
+        // null is a missing setting, not a value: Number(null) is 0, which would
+        // quietly compute every time at (0, 0)
+        return (v === undefined || v === null || v === "") ? dflt : v;
     }
 
     function applyTimezone(tz) {
@@ -189,7 +190,9 @@ Item {
                     continue;
                 var item = { key: keys[i], label: labels[i], at: value, previous: previous };
                 if (value <= svc.now) {
-                    if (svc.now - value < 10)
+                    // the 10 minute window means "this adhan is now"; sunrise is
+                    // not an adhan, it only marks the end of Fajr
+                    if (svc.now - value < 10 && keys[i] !== "sunrise")
                         recent = item;
                     previous = item;
                 } else if (!next) {
@@ -258,7 +261,7 @@ Item {
         currentDayKey = dayKey;
 
         var configuredCity = s("city", "auto");
-        var autoCity = configuredCity === undefined || configuredCity === "" || configuredCity === "auto";
+        var autoCity = configuredCity === "auto";
         // a masjid the user adds themselves: their name, their coordinates, the
         // shared method/offset settings. No table entry needed.
         var customCity = configuredCity === "custom";
@@ -276,13 +279,19 @@ Item {
 
         // settings are a trust boundary: anything outside the valid range falls back
         // to the preset instead of feeding nonsense into the solar math
-        var lat = s("latitude", "") === "" ? city.lat : Number(s("latitude", ""));
-        var lon = s("longitude", "") === "" ? city.lon : Number(s("longitude", ""));
-        var coordsOk = isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180;
-        if (!coordsOk) {
+        var latRaw = s("latitude", "");
+        var lonRaw = s("longitude", "");
+        var hasCoords = latRaw !== "" && lonRaw !== "";
+        var lat = hasCoords ? Number(latRaw) : city.lat;
+        var lon = hasCoords ? Number(lonRaw) : city.lon;
+        // a preset city carries its own coordinates; a custom masjid must be given them
+        var coordsOk = hasCoords
+            ? (isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180)
+            : !customCity;
+        if (!isFinite(lat) || lat < -90 || lat > 90)
             lat = city.lat;
+        if (!isFinite(lon) || lon < -180 || lon > 180)
             lon = city.lon;
-        }
         svc.cityHint = !timezoneReady && !customCity ? ""
                      : (customCity ? (coordsOk ? "" : "Set your masjid's latitude and longitude")
                                    : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
@@ -366,8 +375,8 @@ Item {
             : "";
 
         var night = PT.nightInfo(todayTimes, tomorrowTimes ? tomorrowTimes.fajr : null);
-        svc.nightText = night ? "Midnight " + PT.fmt(night.midnight, svc.clock24)
-                              + " · Last third " + PT.fmt(night.lastThird, svc.clock24) : "";
+        svc.nightMidnight = night ? "Midnight " + PT.fmt(night.midnight, svc.clock24) : "";
+        svc.nightThird = night ? "Last third " + PT.fmt(night.lastThird, svc.clock24) : "";
         svc.qiblaDeg = PT.qibla(lat, lon);
         svc.qiblaText = "Qibla " + Math.round(svc.qiblaDeg) + "° " + PT.compassPoint(svc.qiblaDeg);
 
@@ -403,7 +412,7 @@ Item {
 
     Process {
         id: timezoneProcess
-        command: ["readlink", "-f", "/etc" + "/localtime"]
+        command: ["readlink", "-f", "/etc/localtime"]
         running: true
         stdout: StdioCollector {
             id: timezoneOutput
