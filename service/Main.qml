@@ -62,7 +62,10 @@ Item {
     readonly property string configuredMethod: s("method", "auto")
     property string methodId: "isna"        // effective, after "auto" resolves
     readonly property var cityOptions: {
-        var out = [{ value: "auto", label: "Auto (from timezone)" }];
+        var out = [
+            { value: "auto", label: "Auto (from timezone)" },
+            { value: "custom", label: "Custom masjid…" }
+        ];
         for (var i = 0; i < C.CITIES.length; ++i)
             out.push({ value: C.CITIES[i].id, label: C.CITIES[i].name + ", " + C.CITIES[i].country });
         return out;
@@ -256,25 +259,34 @@ Item {
 
         var configuredCity = s("city", "auto");
         var autoCity = configuredCity === undefined || configuredCity === "" || configuredCity === "auto";
+        // a masjid the user adds themselves: their name, their coordinates, the
+        // shared method/offset settings. No table entry needed.
+        var customCity = configuredCity === "custom";
         var cityId = autoCity ? detectedCityId : configuredCity;
-        var city = C.byId(cityId) || C.guess("").city;
-        svc.cityName = city.name + ", " + city.country;
+        var fallbackCity = C.byId(detectedCityId) || C.guess("").city;
+        var city = customCity
+            ? { name: String(s("placeName", "")).trim() || "My masjid", country: "",
+                tz: detectedZone, lat: fallbackCity.lat, lon: fallbackCity.lon, method: "isna" }
+            : (C.byId(cityId) || fallbackCity);
+        svc.cityName = customCity ? city.name : city.name + ", " + city.country;
         // a timezone is not a city: America/New_York spans a thousand miles, so an
         // auto-detected city is always a starting point, never an exact answer
         svc.cityEstimated = autoCity && timezoneReady;
-        svc.timezoneMismatch = timezoneReady && !autoCity && detectedZone !== "" && city.tz !== detectedZone;
-        svc.cityHint = !timezoneReady ? ""
-                     : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
-                                 : (svc.timezoneMismatch ? "Shown on your clock" : ""));
+        svc.timezoneMismatch = !customCity && timezoneReady && !autoCity && detectedZone !== "" && city.tz !== detectedZone;
 
         // settings are a trust boundary: anything outside the valid range falls back
         // to the preset instead of feeding nonsense into the solar math
         var lat = s("latitude", "") === "" ? city.lat : Number(s("latitude", ""));
         var lon = s("longitude", "") === "" ? city.lon : Number(s("longitude", ""));
-        if (!isFinite(lat) || lat < -90 || lat > 90)
+        var coordsOk = isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180;
+        if (!coordsOk) {
             lat = city.lat;
-        if (!isFinite(lon) || lon < -180 || lon > 180)
             lon = city.lon;
+        }
+        svc.cityHint = !timezoneReady && !customCity ? ""
+                     : (customCity ? (coordsOk ? "" : "Set your masjid's latitude and longitude")
+                                   : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
+                                               : (svc.timezoneMismatch ? "Shown on your clock" : "")));
 
         var configuredMethod = s("method", "auto");
         var method = configuredMethod === "auto" ? city.method : configuredMethod;

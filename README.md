@@ -18,11 +18,12 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
   calculation method, Asr school, clock, Hijri shift and per-prayer minute
   offsets. The host's own settings page in Ryoku Hub renders the same keys, but
   nobody finds it from the bar.
-- 46 preset cities, including a masjid preset for the Islamic Society of
-  Baltimore (ISB) that reproduces their printed 2026 calendar within a minute,
-  and ten calculation methods (MWL, ISNA, Egyptian, Karachi, Umm al-Qura, Dubai,
-  Diyanet, Southeast Asia, Russia, ISB). Each preset defaults to the convention
-  that country actually uses.
+- 45 preset cities and ten calculation methods (MWL, ISNA, Egyptian, Karachi,
+  Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
+  the convention that country actually uses.
+- **Any local masjid, without a code change.** Settings → Location → "Custom
+  masjid…" takes a name and a latitude/longitude; the method and the six
+  offset steppers then tune it to that masjid's own printed timetable.
 - Honest about its own limits: a timezone no preset covers says so instead of
   quietly showing another city's times, and a date with no twilight says that
   instead of printing six dashes.
@@ -50,9 +51,11 @@ reaches the angle, the declination has already moved.
 3. **The calendar.** Every one of the 1,896 months in the embedded Umm al-Qura
    table is walked and round-tripped, with 1420 AH onwards required to be 29 or 30
    days. The Islamic holidays are pinned to AlAdhan's Umm al-Qura conversions.
-4. **The masjid preset.** Six days from the Islamic Society of Baltimore's own
-   2026 prayer calendar, every value within one minute. The preset is ISNA 15/15
-   plus their precaution minutes (Fajr +1, Dhuhr +1, Asr +1, Maghrib +3, Isha +1).
+4. **A tuned masjid.** Six days from the Islamic Society of Baltimore's own 2026
+   prayer calendar, entered the way a user would: ISNA at Baltimore's coordinates
+   plus the masjid's precaution minutes (Fajr +1, Dhuhr +1, Asr +1, Maghrib +3,
+   Isha +1). Every value within one minute — that is the worked example for
+   adding your own masjid.
 
 ## Install
 
@@ -64,9 +67,10 @@ ryoku plugin add <git-url> --bar --yes
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `city` | choice | `auto` | Preset city, or `auto` to detect from the system timezone. |
-| `latitude` | text | `""` | Latitude override; empty uses the city. |
-| `longitude` | text | `""` | Longitude override; empty uses the city. |
+| `city` | choice | `auto` | Preset city, `custom` for your own masjid, or `auto` to detect from the system timezone. |
+| `placeName` | text | `""` | The masjid's name, shown in the header when `city` is `custom`. |
+| `latitude` | text | `""` | Latitude override; empty uses the city. Required for `custom`. |
+| `longitude` | text | `""` | Longitude override; empty uses the city. Required for `custom`. |
 | `method` | choice | `auto` | Calculation method; `auto` uses the city's convention. |
 | `asr` | choice | `standard` | Standard or Hanafi Asr calculation. |
 | `highLat` | choice | `none` | What to do when the sun never reaches the twilight angle: `middle`, `seventh` or `angle`. |
@@ -101,10 +105,11 @@ Clicking the glyph opens a 380 px panel:
   holidays dotted, a visible position bar on the right.
 - **HOLIDAYS** - the next six Islamic holidays with Gregorian date, Hijri date and
   a day countdown. Holidays within 30 days are marked in gold.
-- **SETTINGS** - the sliders glyph in the header. Location and Calculation open a
-  scrollable list; Asr, clock and Hijri shift are segmented; the six prayer
-  offsets are steppers. Every change writes straight to the plugin's settings
-  store and the panel recomputes immediately.
+- **SETTINGS** - the sliders glyph in the header. Location (including "Custom
+  masjid…": name + latitude/longitude typed straight into the panel) and
+  Calculation open scrollable lists; Asr, clock and Hijri shift are segmented;
+  the six prayer offsets are steppers. Every change writes straight to the
+  plugin's settings store and the panel recomputes immediately.
 
 While the panel is open the clock ticks once a second so the countdown runs;
 collapsed, it wakes twice a minute.

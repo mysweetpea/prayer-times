@@ -73,8 +73,7 @@ ok(/^6:0\d AM$/.test(akl.times.fajr) && /^12:2\d PM$/.test(akl.times.dhuhr),
 var citiesOut = run(['--cities']).out.trim().split('\n');
 ok(citiesOut.length === require('../lib/cities.js').CITIES.length,
    '--cities lists every preset, got ' + citiesOut.length);
-ok(citiesOut.some(function (line) { return /^isb\b/.test(line); }),
-   'the ISB masjid preset is listed');
+
 ok(/--high-lat/.test(run(['--help']).out), '--help documents the flags');
 
 console.log(messages.join('\n') || 'all checks passed');

@@ -86,6 +86,8 @@ Item {
     }
     function cityValue() {
         var id = root.sVal("city", "auto");
+        if (id === "custom")
+            return root.service ? root.service.cityName : "Custom masjid";
         return root.labelOf(root.service ? root.service.cityOptions : [], id);
     }
     function methodValue() {
@@ -267,6 +269,68 @@ Item {
                 TapHandler { onTapped: step.stepped(1) }
                 Hit { id: plusHover }
             }
+        }
+    }
+
+    // one text setting. Commits on Enter or when focus leaves, so the form has
+    // no save button and nothing half-typed is ever stored.
+    component Field: Item {
+        id: field
+        property string label: ""
+        property string value: ""
+        property string placeholder: ""
+        property bool grabFocus: false
+        signal committed(string text)
+        width: parent ? parent.width : 0
+        height: 30 * root.s
+
+        Text {
+            id: fieldLabel
+            x: 6 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            text: field.label
+            color: Theme.dim
+            font.family: Theme.font
+            font.pixelSize: 10.5 * root.s
+        }
+
+        TextInput {
+            id: fieldInput
+            x: 96 * root.s
+            width: Math.max(0, field.width - x - 6 * root.s)
+            anchors.verticalCenter: parent.verticalCenter
+            focus: field.grabFocus
+            text: field.value
+            color: Theme.bright
+            selectionColor: Theme.accent
+            selectedTextColor: Theme.cardBot
+            font.family: Theme.mono
+            font.pixelSize: 11 * root.s
+            selectByMouse: true
+            inputMethodHints: Qt.ImhNoPredictiveText
+            onEditingFinished: {
+                field.committed(text.trim());
+                // re-arm the binding: editing destroys it
+                text = Qt.binding(function () { return field.value });
+            }
+        }
+
+        Text {
+            visible: fieldInput.text.length === 0
+            x: fieldInput.x
+            anchors.verticalCenter: parent.verticalCenter
+            text: field.placeholder
+            color: Theme.faint
+            opacity: 0.55
+            font.family: Theme.mono
+            font.pixelSize: 11 * root.s
+        }
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: Theme.hair
         }
     }
 
@@ -934,7 +998,9 @@ Item {
                     Text {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "‹  " + (root.picker === "city" ? "Location" : "Calculation method")
+                        text: "‹  " + (root.picker === "city" ? "Location"
+                                     : root.picker === "custom" ? "Custom masjid"
+                                     : "Calculation method")
                         color: Theme.accent
                         font.family: Theme.mono
                         font.pixelSize: 9.5 * root.s
@@ -946,14 +1012,54 @@ Item {
                 }
 
                 OptionList {
-                    visible: root.picker !== ""
+                    // the custom form is a sibling view, not a list
+                    visible: root.picker === "city" || root.picker === "method"
                     options: root.picker === "city"
                         ? (root.service ? root.service.cityOptions : [])
                         : (root.service ? root.service.methodOptions : [])
                     current: root.picker === "city" ? root.sVal("city", "auto") : root.sVal("method", "auto")
                     onPicked: function (value) {
                         root.save(root.picker === "city" ? "city" : "method", value);
-                        root.picker = "";
+                        // a masjid the user adds needs a second screen, not a list
+                        root.picker = (value === "custom") ? "custom" : "";
+                    }
+                }
+
+                // the custom masjid form: name and coordinates, nothing else —
+                // the method and the offsets below already apply to it
+                Column {
+                    width: parent.width
+                    spacing: 0
+                    visible: root.picker === "custom"
+
+                    Field {
+                        label: "Name"
+                        placeholder: "Masjid an-Nur"
+                        grabFocus: true
+                        value: root.sVal("placeName", "")
+                        onCommitted: function (text) { root.save("placeName", text) }
+                    }
+                    Field {
+                        label: "Latitude"
+                        placeholder: "39.2909"
+                        value: root.sVal("latitude", "")
+                        onCommitted: function (text) { root.save("latitude", text) }
+                    }
+                    Field {
+                        label: "Longitude"
+                        placeholder: "-76.6108"
+                        value: root.sVal("longitude", "")
+                        onCommitted: function (text) { root.save("longitude", text) }
+                    }
+
+                    Text {
+                        width: parent.width
+                        topPadding: 8 * root.s
+                        text: "Google Maps: right-click your masjid and click the coordinates to copy them, then paste latitude and longitude above. Fine-tune with the offsets under Settings."
+                        color: Theme.faint
+                        font.family: Theme.font
+                        font.pixelSize: 9 * root.s
+                        wrapMode: Text.WordWrap
                     }
                 }
 
@@ -966,7 +1072,8 @@ Item {
                     SettingRow {
                         label: "Location"
                         value: root.cityValue()
-                        onTapped: root.picker = "city"
+                        // a custom masjid reopens its form; a preset opens the list
+                        onTapped: root.picker = root.sVal("city", "auto") === "custom" ? "custom" : "city"
                     }
                     SettingRow {
                         label: "Calculation"

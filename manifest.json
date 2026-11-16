@@ -1,9 +1,9 @@
 {
   "id": "prayer-times",
   "name": "Prayer Times",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": "Sweet Pea <sweetpea@mysweetpea.cc>",
-  "description": "Prayer times in the QS Bar: next prayer with a live countdown, a full-day panel with Umm al-Qura Hijri dates, Islamic holidays, a month table and Qibla. Offline, no network. Ships a masjid preset for the Islamic Society of Baltimore (ISB) and in-panel settings for city, calculation method, Asr school and per-prayer offsets.",
+  "description": "Prayer times in the QS Bar: next prayer with a live countdown, a full-day panel with Umm al-Qura Hijri dates, Islamic holidays, a month table and Qibla. Offline, no network. Add your own masjid by name and coordinates in the panel's settings.",
   "license": "MIT",
   "official": false,
   "hosts": [
@@ -55,12 +55,12 @@
             "label": "Auto (from timezone)"
           },
           {
-            "value": "baltimore",
-            "label": "Baltimore, US"
+            "value": "custom",
+            "label": "Custom masjid (name + coordinates)"
           },
           {
-            "value": "isb",
-            "label": "ISB · Baltimore (masjid)"
+            "value": "baltimore",
+            "label": "Baltimore, US"
           },
           {
             "value": "new-york",
@@ -241,6 +241,14 @@
         ]
       },
       {
+        "key": "placeName",
+        "type": "text",
+        "label": "Masjid name",
+        "group": "Location",
+        "default": "",
+        "description": "Shown in the header when the city is set to Custom masjid."
+      },
+      {
         "key": "latitude",
         "type": "text",
         "label": "Latitude (overrides city)",
@@ -264,10 +272,6 @@
           {
             "value": "auto",
             "label": "Auto (from city)"
-          },
-          {
-            "value": "isb",
-            "label": "ISB · Baltimore (masjid)"
           },
           {
             "value": "mwl",

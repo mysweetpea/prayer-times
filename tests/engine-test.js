@@ -336,12 +336,15 @@ var d0 = up[0].date;
 var same = H.upcoming(d0.y, d0.m, d0.d, 1, 0)[0];
 ok(same.inDays === 0 && same.name === up[0].name, "a holiday that is today reports inDays 0");
 
-// ---------------------------------------------------------------- 4. ISB preset
+// ---------------------------------------------------------------- 4. a tuned masjid
 // Ground truth: the Islamic Society of Baltimore's own 2026 prayer calendar
 // (isb.org/wp-content/uploads/2026/02/2026-Calendar-for-Review-ISB.pdf).
-// Five days spread across the year; every value must land within one minute of
-// the printed table. If the preset's angles, tune or coordinates drift, this
-// fails — that is the whole point of pinning it here.
+// A masjid is user data, not shipped data: this is exactly what someone enters
+// in the panel — ISNA at the city's coordinates plus the masjid's precaution
+// minutes — and every value must land within one minute of their printed table.
+// If the offset maths drifts, this fails.
+var MASJID = { lat: 39.2909, lon: -76.6108 };
+var MASJID_OFFSETS = { fajr: 1, dhuhr: 1, asr: 1, maghrib: 3, isha: 1 };
 var ISB_TABLE = [
     { date: [2026, 1, 1],   tz: -5, times: ["6:07", "7:26", "12:11", "2:37", "4:57", "6:15"] },
     { date: [2026, 3, 1],   tz: -5, times: ["5:26", "6:39", "12:20", "3:30", "6:02", "7:14"] },
@@ -350,18 +353,15 @@ var ISB_TABLE = [
     { date: [2026, 11, 1],  tz: -5, times: ["5:21", "6:34", "11:51", "2:42", "5:08", "6:21"] },
     { date: [2026, 11, 15], tz: -5, times: ["5:35", "6:50", "11:52", "2:32", "4:55", "6:10"] }
 ];
-var isbCity = C.byId("isb");
-ok(isbCity !== null && isbCity.method === "isb", "ISB preset exists and carries its own method");
 ISB_TABLE.forEach(function (row) {
     var label = row.date.join("-");
     var got = PT.times({
         year: row.date[0], month: row.date[1], day: row.date[2],
-        lat: isbCity.lat, lon: isbCity.lon, tzHours: row.tz,
-        method: isbCity.method, asr: 1, highLat: "none"
+        lat: MASJID.lat, lon: MASJID.lon, tzHours: row.tz,
+        method: "isna", asr: 1, highLat: "none", offsets: MASJID_OFFSETS
     });
     var bad = "";
     for (var i = 0; i < KEYS.length; ++i) {
-        // their table is 12h without a suffix: past noon means PM
         var raw = row.times[i].split(":");
         var h = parseInt(raw[0], 10), mm = parseInt(raw[1], 10);
         // dhuhr is 11:xx in winter and 12:xx/1:xx in summer; the rest of the
@@ -370,7 +370,7 @@ ISB_TABLE.forEach(function (row) {
         if (Math.abs(got[KEYS[i]] - want) > 1)
             bad += " " + KEYS[i] + " " + fmt(got[KEYS[i]]) + " vs " + row.times[i];
     }
-    ok(bad === "", "ISB " + label + " matches their calendar" + bad);
+    ok(bad === "", "a masjid tuned to ISB " + label + " matches their calendar" + bad);
 });
 
 // ---------------------------------------------------------------- 5. hardening
