@@ -25,6 +25,15 @@ Item {
     property var calTimes: ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" })
     property string calMsg: ""
     property bool calGood: false
+    // the host can hand the panel an api whose service is still reloading (any
+    // settings write rebuilds the entry); a flash of "unavailable" over a live
+    // board is worse than saying nothing for a second
+    property bool serviceSettled: false
+    Timer {
+        interval: 1200
+        running: true
+        onTriggered: root.serviceSettled = true
+    }
 
     // every dimension the panel draws comes from here, so the week, month and
     // settings blocks cannot drift apart from each other
@@ -162,10 +171,15 @@ Item {
             root.calMsg = "Set the masjid's latitude and longitude first.";
             return;
         }
+        // read the fields themselves: tapping a button does not commit the
+        // focused input, and a stale value is what "these times are out of
+        // order" was really reporting
+        var cells = { fajr: fajrCell.inputText, dhuhr: dhuhrCell.inputText, asr: asrCell.inputText,
+                      maghrib: maghribCell.inputText, isha: ishaCell.inputText };
         var keys = ["fajr", "dhuhr", "asr", "maghrib", "isha"];
         var observed = {};
         for (var i = 0; i < keys.length; ++i) {
-            var v = PT.parseTime(root.calTimes[keys[i]]);
+            var v = PT.parseTime(cells[keys[i]]);
             if (v === null) {
                 root.calMsg = "Type all five times, like 5:35 or 5:35 PM.";
                 return;
@@ -527,8 +541,47 @@ Item {
             anchors.bottom: parent.bottom
             width: parent.width
             height: fieldInput.activeFocus ? 1.5 * root.s : 1
-            color: fieldInput.activeFocus ? Theme.accent : Theme.hair
+            color: fieldInput.activeFocus ? Theme.accent : Theme.faint
+            opacity: fieldInput.activeFocus ? 1 : (fieldHover.hovered ? 0.7 : 0.4)
         }
+        HoverHandler { id: fieldHover; cursorShape: Qt.IBeamCursor }
+    }
+
+    // one shape that means "press me": hairline pill, accent label, fills on
+    // hover. Every real action in the panel uses it, so a plain word is never
+    // mistaken for one.
+    component ActionButton: Item {
+        id: btn
+        property string label: ""
+        property bool ghost: false
+        signal tapped()
+        width: btnText.implicitWidth + 26 * root.s
+        height: 26 * root.s
+
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: Theme.ghost
+            opacity: btnHover.hovered ? 0.55 : 0.22
+            Behavior on opacity { NumberAnimation { duration: 90 } }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: "transparent"
+            border.width: 1
+            border.color: btnHover.hovered ? Theme.accent : Theme.hair
+        }
+        Text {
+            id: btnText
+            anchors.centerIn: parent
+            text: btn.label
+            color: btn.ghost ? Theme.dim : Theme.accent
+            font.family: Theme.font
+            font.pixelSize: 10 * root.s
+        }
+        HoverHandler { id: btnHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: btn.tapped() }
     }
 
     // a masjid's timetable is read as a row, so the input is a row too
@@ -536,6 +589,7 @@ Item {
         id: cell
         property string label: ""
         property string value: ""
+        readonly property string inputText: cellInput.text
         signal committed(string text)
         width: (root.widthBudget - 2 * root.m.pad - 4 * root.m.gap) / 5
         spacing: 2 * root.s
@@ -581,8 +635,10 @@ Item {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: cellInput.activeFocus ? 1.5 * root.s : 1
-                color: cellInput.activeFocus ? Theme.accent : Theme.hair
+                color: cellInput.activeFocus ? Theme.accent : Theme.faint
+                opacity: cellInput.activeFocus ? 1 : (cellHover.hovered ? 0.7 : 0.4)
             }
+            HoverHandler { id: cellHover; cursorShape: Qt.IBeamCursor }
         }
     }
 
@@ -698,18 +754,20 @@ Item {
                     }
                 }
 
+                ActionButton {
+                    visible: root.settingsOpen
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: "Done"
+                    onTapped: root.closeSettings()
+                }
                 Text {
                     id: headerAction
+                    visible: !root.settingsOpen
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.settingsOpen ? "Done" : (root.service ? root.service.monthShort : "")
-                    color: root.settingsOpen ? Theme.accent : Theme.faint
-                    font.family: root.settingsOpen ? Theme.font : Theme.mono
-                    font.pixelSize: root.settingsOpen ? 10 * root.s : 9.5 * root.s
-                    TapHandler {
-                        enabled: root.settingsOpen
-                        onTapped: root.closeSettings()
-                    }
-                    Hit { enabled: root.settingsOpen }
+                    text: root.service ? root.service.monthShort : ""
+                    color: Theme.faint
+                    font.family: Theme.mono
+                    font.pixelSize: 9.5 * root.s
                 }
 
                 Item {
@@ -973,7 +1031,8 @@ Item {
                         id: tabText
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.label
-                        color: root.tab === modelData.value ? Theme.bright : Theme.faint
+                        color: root.tab === modelData.value ? Theme.bright
+                             : (tabHover.hovered ? Theme.dim : Theme.faint)
                         font.family: Theme.font
                         font.pixelSize: 10.5 * root.s
                     }
@@ -986,6 +1045,7 @@ Item {
                         color: Theme.accent
                     }
 
+                    HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler {
                         onTapped: {
                             root.settingsOpen = false;
@@ -1413,26 +1473,31 @@ Item {
                             width: parent.width
                             spacing: root.m.gap
                             TimeCell {
+                                id: fajrCell
                                 label: "Fajr"
                                 value: root.calTimes.fajr
                                 onCommitted: function (text) { root.calSet("fajr", text) }
                             }
                             TimeCell {
+                                id: dhuhrCell
                                 label: "Dhuhr"
                                 value: root.calTimes.dhuhr
                                 onCommitted: function (text) { root.calSet("dhuhr", text) }
                             }
                             TimeCell {
+                                id: asrCell
                                 label: "Asr"
                                 value: root.calTimes.asr
                                 onCommitted: function (text) { root.calSet("asr", text) }
                             }
                             TimeCell {
+                                id: maghribCell
                                 label: "Maghrib"
                                 value: root.calTimes.maghrib
                                 onCommitted: function (text) { root.calSet("maghrib", text) }
                             }
                             TimeCell {
+                                id: ishaCell
                                 label: "Isha"
                                 value: root.calTimes.isha
                                 onCommitted: function (text) { root.calSet("isha", text) }
@@ -1441,17 +1506,12 @@ Item {
                     }
                     Item {
                         width: parent.width
-                        height: 34 * root.s
-                        Text {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 6 * root.s
+                        height: 40 * root.s
+                        ActionButton {
+                            x: 2 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Match times"
-                            color: Theme.accent
-                            font.family: Theme.font
-                            font.pixelSize: 10.5 * root.s
-                            TapHandler { onTapped: root.calibrate() }
-                            Hit {}
+                            label: "Match times"
+                            onTapped: root.calibrate()
                         }
                         Text {
                             visible: root.activeMasjid() !== null
@@ -1459,9 +1519,10 @@ Item {
                             anchors.rightMargin: 6 * root.s
                             anchors.verticalCenter: parent.verticalCenter
                             text: "Forget this masjid"
-                            color: Theme.faint
+                            color: forgetHover.hovered ? Theme.dim : Theme.faint
                             font.family: Theme.font
                             font.pixelSize: 9 * root.s
+                            HoverHandler { id: forgetHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler {
                                 onTapped: {
                                     var m = root.activeMasjid();
@@ -1732,8 +1793,8 @@ Item {
     Text {
         id: unavailable
         anchors.centerIn: parent
-        visible: root.service === null
-        text: "Prayer times unavailable"
+        visible: root.service === null && root.serviceSettled
+        text: "Prayer times unavailable — close and reopen the panel"
         color: Theme.faint
         font.family: Theme.font
         font.pixelSize: 11 * root.s
