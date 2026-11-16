@@ -384,6 +384,92 @@ ok(proto && proto.fajr === stock.fajr && proto.isha === stock.isha,
    "an Object.prototype method name falls back to ISNA");
 ok(C.guess("Etc/Nowhere").city !== null, "an unknown zone still returns a city");
 
+
+// ---------------------------------------------------------------- 6. calibration
+// The user types today's five times; fit() must recover a configuration that
+// reproduces the masjid's table, and it must hold across daylight saving.
+function hhmm(i) {
+    var raw = ISB_TABLE[i].times.join(":").split(":");
+    // reuse the same winter/summer reading the section above uses
+    var h = parseInt(raw[2], 10), mm = parseInt(raw[3], 10);
+    return (h <= 6 ? h + 12 : h) * 60 + mm;
+}
+var rowIdx = 5;                                   // 2026-11-15, a winter date
+var obs = {};
+["fajr", "dhuhr", "asr", "maghrib", "isha"].forEach(function (k, i) {
+    var idx = [0, 2, 3, 4, 5][i];
+    var raw = ISB_TABLE[rowIdx].times[idx].split(":");
+    var h = parseInt(raw[0], 10), mm = parseInt(raw[1], 10);
+    obs[k] = (idx === 2 ? (h <= 6 ? h + 12 : h) : (idx > 2 && h < 12 ? h + 12 : h)) * 60 + mm;
+});
+var fit = PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon,
+                   tzHours: -5, observed: obs });
+ok(fit && fit.ok, "fit from one day succeeds");
+ok(fit && fit.model === "method", "a masjid on the method's angles keeps them, got " + (fit && fit.model));
+ok(fit && fit.residual && fit.residual.fajr === 0 && fit.residual.isha === 0,
+   "the fit reproduces the entered day exactly");
+// the real test: the same configuration against the whole year, DST included
+ISB_TABLE.forEach(function (row) {
+    var label = row.date.join("-");
+    var f = PT.times({
+        year: row.date[0], month: row.date[1], day: row.date[2],
+        lat: MASJID.lat, lon: MASJID.lon, tzHours: row.tz,
+        method: fit.method, highLat: "none",
+        fajrAngle: fit.fajrAngle || null, ishaAngle: fit.ishaAngle || null,
+        asr: fit.asr, offsets: fit.offsets
+    });
+    var bad = "";
+    for (var i = 0; i < KEYS.length; ++i) {
+        var raw = row.times[i].split(":");
+        var h = parseInt(raw[0], 10), mm = parseInt(raw[1], 10);
+        var want = (i === 2 ? (h <= 6 ? h + 12 : h) : (i > 2 && h < 12 ? h + 12 : h)) * 60 + mm;
+        if (Math.abs(f[KEYS[i]] - want) > 2)
+            bad += " " + KEYS[i] + " " + fmt(f[KEYS[i]]) + " vs " + row.times[i];
+    }
+    ok(bad === "", "one-day fit still holds in " + label + " (DST included)" + bad);
+});
+
+// a masjid on different angles than the selected method: solve them
+var mwl = PT.times({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon,
+                     tzHours: -5, method: "mwl", highLat: "none" });
+var fit2 = PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon,
+                    tzHours: -5, method: "isna",
+                    observed: { fajr: mwl.fajr, dhuhr: mwl.dhuhr, asr: mwl.asr,
+                                maghrib: mwl.maghrib, isha: mwl.isha } });
+ok(fit2 && fit2.ok && fit2.model === "angles", "a different-angle masjid falls back to solving angles");
+ok(fit2 && Math.abs(fit2.fajrAngle - 18) < 0.4 && Math.abs(fit2.ishaAngle - 17) < 0.4,
+   "solved angles land on the masjid's own 18/17, got " + (fit2 && fit2.fajrAngle) + "/" + (fit2 && fit2.ishaAngle));
+var june = PT.times({ year: 2026, month: 6, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -4,
+                      method: fit2.method, highLat: "none",
+                      fajrAngle: fit2.fajrAngle, ishaAngle: fit2.ishaAngle,
+                      asr: fit2.asr, offsets: fit2.offsets });
+var juneWant = PT.times({ year: 2026, month: 6, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -4,
+                          method: "mwl", highLat: "none" });
+ok(Math.abs(june.fajr - juneWant.fajr) <= 1 && Math.abs(june.isha - juneWant.isha) <= 1,
+   "the solved angles still hold in June, got fajr " + fmt(june.fajr) + " vs " + fmt(juneWant.fajr));
+
+// the fit refuses nonsense instead of moving every prayer by an hour
+ok(PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -5,
+            observed: { fajr: 500, dhuhr: 300, asr: 400, maghrib: 500, isha: 600 } }).reason === "order",
+   "times out of order are refused");
+ok(PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -5,
+            observed: { fajr: obs.fajr, dhuhr: obs.dhuhr } }).reason === "missing",
+   "an incomplete entry is refused");
+var shifted = {};
+Object.keys(obs).forEach(function (k) { shifted[k] = obs[k] + 60; });
+ok(PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -5,
+            observed: shifted }).reason === "offset",
+   "an hour out is refused, not absorbed as a 60 minute correction");
+
+// parseTime: what a user actually types
+[["5:35", 335], ["5:35am", 335], ["5:35 PM", 1055], ["17:35", 1055], ["12:05", 725],   // bare 12:xx is noon, as every masjid table prints it
+ ["12:05 pm", 725], ["535p", 1055], ["06:07", 367], ["4:10a", 250]].forEach(function (c) {
+    ok(PT.parseTime(c[0]) === c[1], "parseTime('" + c[0] + "') = " + PT.parseTime(c[0]) + ", want " + c[1]);
+});
+["", "25:00", "13:00 pm", "noon", null].forEach(function (badText) {
+    ok(PT.parseTime(badText) === null, "parseTime(" + JSON.stringify(badText) + ") is null");
+});
+
 // ---------------------------------------------------------------- report
 console.log(messages.join("\n") || "all checks passed");
 console.log((pass + fail) + " checks, " + pass + " pass, " + fail + " fail");

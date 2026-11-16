@@ -56,21 +56,36 @@ Item {
     property var holidayRows: []
     property bool clock24: false
     property int hijriAdjust: 0
+    // solved by a calibration, 0 = use the method's own angles
+    property real angleFajr: 0
+    property real angleIsha: 0
+    property int ishaInterval: 0
+    property var activeMasjid: null
 
     // settings surface: what the panel's pickers list, and the resolved method
     property string methodId: "isna"        // effective, after "auto" resolves
     readonly property var cityOptions: {
         var out = [
             { value: "auto", label: "Auto (from timezone)" },
-            { value: "custom", label: "Custom masjid…" }
+            { value: "custom", label: "New masjid…" }
         ];
         for (var i = 0; i < C.CITIES.length; ++i)
             out.push({ value: C.CITIES[i].id, label: C.CITIES[i].name + ", " + C.CITIES[i].country });
         return out;
     }
+    // a saved masjid: name, coordinates and the corrections a calibration solved
+    readonly property var masjidList: svc.parseMasjids(s("masjids", ""))
+    readonly property var masjidOptions: {
+        var out = [];
+        for (var i = 0; i < masjidList.length; ++i) {
+            var m = masjidList[i];
+            if (m && m.id)
+                out.push({ value: "masjid:" + m.id, label: String(m.name || "Masjid") });
+        }
+        return out;
+    }
     readonly property var methodOptions: [
         { value: "auto", label: "Auto (city preset)" },
-        { value: "isb", label: "ISB · Baltimore" },
         { value: "isna", label: "ISNA (15° / 15°)" },
         { value: "mwl", label: "Muslim World League (18/17)" },
         { value: "egypt", label: "Egyptian Authority (19.5/17.5)" },
@@ -103,6 +118,78 @@ Item {
         return (v === undefined || v === null || v === "") ? dflt : v;
     }
 
+    function parseMasjids(raw) {
+        if (raw === null || raw === undefined || raw === "")
+            return [];
+        try {
+            var list = JSON.parse(String(raw));
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            // a hand-edited or corrupt setting must not take the widget down
+            return [];
+        }
+    }
+    function findMasjid(value, list) {
+        if (!value || String(value).indexOf("masjid:") !== 0)
+            return null;
+        var id = String(value).substring(7);
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i] && String(list[i].id) === id)
+                return list[i];
+        }
+        return null;
+    }
+    function masjidById(value) {
+        return svc.findMasjid(value, svc.masjidList);
+    }
+    // add or replace one masjid and switch to it. The list is written first so
+    // the rebuild that the city change triggers already sees its entry.
+    function updateMasjid(entry) {
+        if (!entry || !entry.id || !svc.pluginApi)
+            return;
+        var list = svc.masjidList.slice(0);
+        var found = false;
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i] && String(list[i].id) === String(entry.id)) {
+                list[i] = entry;
+                found = true;
+            }
+        }
+        if (!found)
+            list.push(entry);
+        svc.pluginApi.saveSetting("masjids", JSON.stringify(list));
+    }
+    function putMasjid(entry) {
+        if (!entry || !entry.id || !svc.pluginApi)
+            return;
+        svc.updateMasjid(entry);
+        svc.pluginApi.saveSetting("city", "masjid:" + entry.id);
+    }
+    function dropMasjid(id) {
+        if (!svc.pluginApi)
+            return;
+        var list = svc.masjidList.slice(0);
+        var keep = [];
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i] && String(list[i].id) !== String(id))
+                keep.push(list[i]);
+        }
+        svc.pluginApi.saveSetting("masjids", JSON.stringify(keep));
+        if (String(s("city", "")) === "masjid:" + id)
+            svc.pluginApi.saveSetting("city", "custom");
+    }
+    // the calibration: solve this masjid's own table on today's date
+    function fitFrom(lat, lon, observed) {
+        var d = new Date();
+        return PT.fit({
+            year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
+            lat: lat, lon: lon,
+            tzHours: -new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTimezoneOffset() / 60,
+            method: svc.methodId,
+            observed: observed
+        });
+    }
+
     function applyTimezone(tz) {
         if (timezoneReady)
             return;
@@ -132,6 +219,9 @@ Item {
             lon: lon,
             tzHours: -new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTimezoneOffset() / 60,
             method: method,
+            fajrAngle: svc.angleFajr > 0 ? svc.angleFajr : null,
+            ishaAngle: (svc.ishaInterval > 0 || svc.angleIsha <= 0) ? null : svc.angleIsha,
+            ishaInterval: svc.ishaInterval > 0 ? svc.ishaInterval : undefined,
             asr: asr,
             highLat: highLat,
             offsets: offsets
@@ -262,25 +352,32 @@ Item {
         // a masjid the user adds themselves: their name, their coordinates, the
         // shared method/offset settings. No table entry needed.
         var customCity = configuredCity === "custom";
+        // a saved masjid carries its own coordinates, method and corrections, so
+        // switching between several is one setting, not eight
+        var masjid = svc.findMasjid(configuredCity, svc.parseMasjids(s("masjids", "")));
+        svc.activeMasjid = masjid;
         var cityId = autoCity ? detectedCityId : configuredCity;
         var fallbackCity = C.byId(detectedCityId) || C.guess("").city;
-        var city = customCity
+        var city = masjid
+            ? { name: String(masjid.name || "").trim() || "My masjid", country: "",
+                tz: detectedZone, lat: Number(masjid.lat), lon: Number(masjid.lon), method: "isna" }
+            : customCity
             ? { name: String(s("placeName", "")).trim() || "My masjid", country: "",
                 tz: detectedZone, lat: fallbackCity.lat, lon: fallbackCity.lon, method: "isna" }
             : (C.byId(cityId) || fallbackCity);
-        svc.cityName = customCity ? city.name : city.name + ", " + city.country;
+        svc.cityName = (customCity || masjid) ? city.name : city.name + ", " + city.country;
         // a timezone is not a city: America/New_York spans a thousand miles, so an
         // auto-detected city is always a starting point, never an exact answer
-        svc.cityEstimated = autoCity && timezoneReady;
-        svc.timezoneMismatch = !customCity && timezoneReady && !autoCity && detectedZone !== "" && city.tz !== detectedZone;
+        svc.cityEstimated = autoCity && timezoneReady && !masjid;
+        svc.timezoneMismatch = !customCity && !masjid && timezoneReady && !autoCity && detectedZone !== "" && city.tz !== detectedZone;
 
         // settings are a trust boundary: anything outside the valid range falls back
         // to the preset instead of feeding nonsense into the solar math
         var latRaw = s("latitude", "");
         var lonRaw = s("longitude", "");
-        var hasCoords = latRaw !== "" && lonRaw !== "";
-        var lat = hasCoords ? Number(latRaw) : city.lat;
-        var lon = hasCoords ? Number(lonRaw) : city.lon;
+        var hasCoords = masjid ? true : (latRaw !== "" && lonRaw !== "");
+        var lat = masjid ? Number(masjid.lat) : (hasCoords ? Number(latRaw) : city.lat);
+        var lon = masjid ? Number(masjid.lon) : (hasCoords ? Number(lonRaw) : city.lon);
         // a preset city carries its own coordinates; a custom masjid must be given them
         var coordsOk = hasCoords
             ? (isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180)
@@ -289,19 +386,32 @@ Item {
             lat = city.lat;
             lon = city.lon;
         }
-        svc.cityHint = !timezoneReady && !customCity ? ""
+        svc.cityHint = masjid ? (coordsOk ? "" : "This masjid's coordinates are invalid")
+                     : !timezoneReady && !customCity ? ""
                      : (customCity ? (coordsOk ? "" : "Set your masjid's latitude and longitude")
                                    : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
                                                : (svc.timezoneMismatch ? "Shown on your clock" : "")));
 
         var configuredMethod = s("method", "auto");
-        var method = configuredMethod === "auto" ? city.method : configuredMethod;
+        var method = masjid ? String(masjid.method || "isna")
+                            : (configuredMethod === "auto" ? city.method : configuredMethod);
         svc.methodId = method;
-        var asr = s("asr", "standard") === "hanafi" ? 2 : 1;
+        var asr = (masjid ? masjid.asr : s("asr", "standard")) === "hanafi" ? 2 : 1;
+        svc.angleFajr = masjid ? bounded(masjid.fajrAngle, 5, 25, 0) : bounded(s("fajrAngle", 0), 5, 25, 0);
+        svc.angleIsha = masjid ? bounded(masjid.ishaAngle, 5, 25, 0) : bounded(s("ishaAngle", 0), 5, 25, 0);
+        svc.ishaInterval = masjid ? bounded(masjid.ishaInterval, 1, 180, 0) : 0;
         var highLat = s("highLat", "none");
         svc.clock24 = String(s("clock24", false)) === "true";
         svc.hijriAdjust = bounded(s("hijriAdjust", 0), -1, 1, 0) | 0;
-        var offsets = {
+        var mo = (masjid && masjid.offsets) ? masjid.offsets : {};
+        var offsets = masjid ? {
+            fajr: bounded(mo.fajr, -30, 30, 0) | 0,
+            sunrise: bounded(mo.sunrise, -30, 30, 0) | 0,
+            dhuhr: bounded(mo.dhuhr, -30, 30, 0) | 0,
+            asr: bounded(mo.asr, -30, 30, 0) | 0,
+            maghrib: bounded(mo.maghrib, -30, 30, 0) | 0,
+            isha: bounded(mo.isha, -30, 30, 0) | 0
+        } : {
             fajr: bounded(s("offsetFajr", 0), -30, 30, 0) | 0,
             sunrise: bounded(s("offsetSunrise", 0), -30, 30, 0) | 0,
             dhuhr: bounded(s("offsetDhuhr", 0), -30, 30, 0) | 0,

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Ryoku.PluginKit
 import Ryoku.PluginKit.Singletons
+import "../lib/praytimes.js" as PT
 
 // The panel is a timetable board, not a dashboard: one band for the prayer you
 // are waiting on, one horizontal rail for the whole day, then the tables. The
@@ -18,7 +19,12 @@ Item {
     property bool active: false
     property string tab: "today"            // today | week | month | holidays
     property bool settingsOpen: false
-    property string picker: ""              // "" | city | method
+    property string picker: ""              // "" | city | method | custom
+    // the five times the user reads off their masjid's timetable, held until
+    // they press Match so a half-typed row never writes anything
+    property var calTimes: ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" })
+    property string calMsg: ""
+    property bool calGood: false
 
     // every dimension the panel draws comes from here, so the week, month and
     // settings blocks cannot drift apart from each other
@@ -70,10 +76,131 @@ Item {
         if (root.pluginApi)
             root.pluginApi.saveSetting(key, value);
     }
+    function activeMasjid() {
+        return root.service ? root.service.activeMasjid : null;
+    }
+    function offsetSetting(key) {
+        return "offset" + key.charAt(0).toUpperCase() + key.slice(1);
+    }
+    // the steppers edit whichever layer is live: a saved masjid's own
+    // corrections, or the flat settings for everyone else
+    function offsetValue(key) {
+        var m = root.activeMasjid();
+        if (m && m.offsets && m.offsets[key] !== undefined && m.offsets[key] !== null)
+            return Number(m.offsets[key]);
+        if (m)
+            return 0;
+        return Number(root.sVal(root.offsetSetting(key), 0));
+    }
     // the ±30 range matches the service's bounded(); keep the two in step
     function bumpOffset(key, delta) {
-        var v = Number(root.sVal(key, 0)) + delta;
-        root.save(key, Math.max(-30, Math.min(30, v)));
+        var v = Math.max(-30, Math.min(30, root.offsetValue(key) + delta));
+        var m = root.activeMasjid();
+        if (m) {
+            var copy = {};
+            for (var k in m) copy[k] = m[k];
+            var offs = {};
+            offs.fajr = Number(m.offsets && m.offsets.fajr) || 0;
+            offs.sunrise = Number(m.offsets && m.offsets.sunrise) || 0;
+            offs.dhuhr = Number(m.offsets && m.offsets.dhuhr) || 0;
+            offs.asr = Number(m.offsets && m.offsets.asr) || 0;
+            offs.maghrib = Number(m.offsets && m.offsets.maghrib) || 0;
+            offs.isha = Number(m.offsets && m.offsets.isha) || 0;
+            offs[key] = v;
+            copy.offsets = offs;
+            root.service.updateMasjid(copy);
+            return;
+        }
+        root.save(root.offsetSetting(key), v);
+    }
+    function placeValue() {
+        var m = root.activeMasjid();
+        return m ? String(m.name || "") : String(root.sVal("placeName", ""));
+    }
+    function latValue() {
+        var m = root.activeMasjid();
+        return m ? String(m.lat || "") : String(root.sVal("latitude", ""));
+    }
+    function lonValue() {
+        var m = root.activeMasjid();
+        return m ? String(m.lon || "") : String(root.sVal("longitude", ""));
+    }
+    function saveField(key, text) {
+        var m = root.activeMasjid();
+        if (!m) {
+            // the flat settings keep their own names
+            root.save(key === "name" ? "placeName" : key === "lat" ? "latitude" : "longitude", text);
+            return;
+        }
+        var copy = {};
+        for (var k in m) copy[k] = m[k];
+        copy[key] = text;
+        root.service.updateMasjid(copy);
+    }
+    function calSet(key, text) {
+        var c = {};
+        for (var k in root.calTimes) c[k] = root.calTimes[k];
+        c[key] = text;
+        root.calTimes = c;
+    }
+    // read their timetable once; the engine solves what reproduces it all year
+    function calibrate() {
+        var svc = root.service;
+        if (!svc)
+            return;
+        var latText = root.latValue();
+        var lonText = root.lonValue();
+        root.calGood = false;
+        if (!root.validLat(latText) || !root.validLon(lonText)) {
+            root.calMsg = "Set the masjid's latitude and longitude first.";
+            return;
+        }
+        var keys = ["fajr", "dhuhr", "asr", "maghrib", "isha"];
+        var observed = {};
+        for (var i = 0; i < keys.length; ++i) {
+            var v = PT.parseTime(root.calTimes[keys[i]]);
+            if (v === null) {
+                root.calMsg = "Type all five times, like 5:35 or 5:35 PM.";
+                return;
+            }
+            observed[keys[i]] = v;
+        }
+        var fit = svc.fitFrom(Number(latText), Number(lonText), observed);
+        if (!fit || !fit.ok) {
+            root.calMsg = fit && fit.reason === "order"
+                ? "Those times are out of order — check AM and PM."
+                : fit && fit.reason === "offset"
+                ? "That is an hour from the calculated times — check the clock and AM/PM."
+                : "Could not match these times to this location.";
+            return;
+        }
+        var name = String(root.placeValue()).trim() || "My masjid";
+        var id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        if (id === "")
+            id = "masjid-" + new Date().getTime();
+        svc.putMasjid({
+            id: id, name: name, lat: latText, lon: lonText,
+            method: fit.method,
+            asr: fit.asr === 2 ? "hanafi" : "standard",
+            fajrAngle: fit.fajrAngle || 0,
+            ishaAngle: fit.ishaAngle || 0,
+            ishaInterval: fit.ishaInterval || 0,
+            offsets: {
+                fajr: fit.offsets.fajr, sunrise: 0, dhuhr: fit.offsets.dhuhr,
+                asr: fit.offsets.asr, maghrib: fit.offsets.maghrib, isha: fit.offsets.isha
+            }
+        });
+        root.calGood = true;
+        root.calMsg = fit.model === "angles"
+            ? "Matched your masjid's own angles (Fajr " + fit.fajrAngle + "°, Isha " + fit.ishaAngle + "°)."
+            : "Matched to the minute with " + root.methodLabel(fit.method) + ". Saved as " + name + ".";
+    }
+    function methodLabel(id) {
+        var opts = root.service ? root.service.methodOptions : [];
+        for (var i = 0; i < opts.length; ++i)
+            if (opts[i].value === id)
+                return opts[i].label;
+        return id;
     }
     function openSettings() {
         root.settingsOpen = true;
@@ -91,13 +218,18 @@ Item {
     }
     function cityValue() {
         var id = root.sVal("city", "auto");
-        if (id === "custom")
+        if (id === "custom" || String(id).indexOf("masjid:") === 0)
             return root.service ? root.service.cityName : "Custom masjid";
         return root.labelOf(root.service ? root.service.cityOptions : [], id);
     }
     function methodValue() {
-        var id = root.sVal("method", "auto");
+        var m = root.activeMasjid();
+        var id = m ? String(m.method || "isna") : root.sVal("method", "auto");
         return root.labelOf(root.service ? root.service.methodOptions : [], id);
+    }
+    function asrValue() {
+        var m = root.activeMasjid();
+        return m ? String(m.asr || "standard") : String(root.sVal("asr", "standard"));
     }
 
     // the next prayer is "today's" only while its minute-of-day is still ahead;
@@ -364,6 +496,61 @@ Item {
             width: parent.width
             height: fieldInput.activeFocus ? 1.5 * root.s : 1
             color: fieldInput.activeFocus ? Theme.accent : Theme.hair
+        }
+    }
+
+    // a masjid's timetable is read as a row, so the input is a row too
+    component TimeCell: Column {
+        id: cell
+        property string label: ""
+        property string value: ""
+        signal committed(string text)
+        width: (root.widthBudget - 2 * root.m.pad - 4 * root.m.gap) / 5
+        spacing: 2 * root.s
+
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            text: cell.label
+            color: Theme.dim
+            font.family: Theme.font
+            font.pixelSize: 8.5 * root.s
+        }
+        Item {
+            width: parent.width
+            height: 24 * root.s
+            TextInput {
+                id: cellInput
+                anchors.fill: parent
+                text: cell.value
+                color: Theme.bright
+                selectionColor: Theme.accent
+                selectedTextColor: Theme.cardBot
+                font.family: Theme.mono
+                font.pixelSize: 11 * root.s
+                horizontalAlignment: TextInput.AlignHCenter
+                selectByMouse: true
+                inputMethodHints: Qt.ImhNoPredictiveText
+                onEditingFinished: {
+                    cell.committed(text.trim());
+                    text = Qt.binding(function () { return cell.value });
+                }
+            }
+            Text {
+                visible: cellInput.text.length === 0
+                anchors.centerIn: parent
+                text: "–:––"
+                color: Theme.faint
+                opacity: 0.55
+                font.family: Theme.mono
+                font.pixelSize: 11 * root.s
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: cellInput.activeFocus ? 1.5 * root.s : 1
+                color: cellInput.activeFocus ? Theme.accent : Theme.hair
+            }
         }
     }
 
@@ -1080,7 +1267,9 @@ Item {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: "‹  " + (root.picker === "city" ? "Location"
-                                     : root.picker === "custom" ? "Custom masjid"
+                                     : root.picker === "custom"
+                                       ? (root.activeMasjid() ? String(root.activeMasjid().name || "Masjid")
+                                                              : "New masjid")
                                      : "Calculation method")
                         color: Theme.accent
                         font.family: Theme.font
@@ -1096,13 +1285,20 @@ Item {
                     // the custom form is a sibling view, not a list
                     visible: root.picker === "city" || root.picker === "method"
                     options: root.picker === "city"
-                        ? (root.service ? root.service.cityOptions : [])
+                        ? (root.service ? root.service.masjidOptions.concat(root.service.cityOptions) : [])
                         : (root.service ? root.service.methodOptions : [])
                     current: root.picker === "city" ? root.sVal("city", "auto") : root.sVal("method", "auto")
                     onPicked: function (value) {
                         var isCity = root.picker === "city";
-                        root.save(isCity ? "city" : "method", value);
-                        if (isCity && value !== "custom") {
+                        if (!isCity) {
+                            // a saved masjid owns its method; the flat setting is
+                            // what a custom location uses
+                            root.saveField("method", value);
+                            root.picker = "";
+                            return;
+                        }
+                        root.save("city", value);
+                        if (value !== "custom") {
                             // the overrides and the name belong to the masjid
                             root.save("latitude", "");
                             root.save("longitude", "");
@@ -1124,25 +1320,25 @@ Item {
                         label: "Name"
                         placeholder: "Masjid an-Nur"
                         grabFocus: true
-                        value: root.sVal("placeName", "")
-                        onCommitted: function (text) { root.save("placeName", text) }
+                        value: root.placeValue()
+                        onCommitted: function (text) { root.saveField("name", text) }
                     }
                     Field {
                         label: "Latitude"
                         placeholder: "39.2909"
-                        value: root.sVal("latitude", "")
+                        value: root.latValue()
                         onCommitted: function (text) {
                             if (text === "" || root.validLat(text))
-                                root.save("latitude", text);
+                                root.saveField("lat", text);
                         }
                     }
                     Field {
                         label: "Longitude"
                         placeholder: "-76.6108"
-                        value: root.sVal("longitude", "")
+                        value: root.lonValue()
                         onCommitted: function (text) {
                             if (text === "" || root.validLon(text))
-                                root.save("longitude", text);
+                                root.saveField("lon", text);
                         }
                     }
 
@@ -1153,6 +1349,104 @@ Item {
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
+                        wrapMode: Text.WordWrap
+                    }
+
+                    // the point of the form: read their timetable once and never
+                    // touch it again
+                    Text {
+                        width: parent.width
+                        topPadding: 16 * root.s
+                        text: "Match your masjid's times"
+                        color: Theme.dim
+                        font.family: Theme.font
+                        font.pixelSize: 10 * root.s
+                    }
+                    Text {
+                        width: parent.width
+                        topPadding: 2 * root.s
+                        text: "Type today's five times from the masjid's own timetable. The widget solves what reproduces them on every date, daylight saving included."
+                        color: Theme.faint
+                        font.family: Theme.font
+                        font.pixelSize: 9 * root.s
+                        wrapMode: Text.WordWrap
+                        lineHeight: 1.25
+                    }
+                    Item {
+                        width: parent.width
+                        height: timeRow.height + 8 * root.s
+                        Row {
+                            id: timeRow
+                            y: 8 * root.s
+                            width: parent.width
+                            spacing: root.m.gap
+                            TimeCell {
+                                label: "Fajr"
+                                value: root.calTimes.fajr
+                                onCommitted: function (text) { root.calSet("fajr", text) }
+                            }
+                            TimeCell {
+                                label: "Dhuhr"
+                                value: root.calTimes.dhuhr
+                                onCommitted: function (text) { root.calSet("dhuhr", text) }
+                            }
+                            TimeCell {
+                                label: "Asr"
+                                value: root.calTimes.asr
+                                onCommitted: function (text) { root.calSet("asr", text) }
+                            }
+                            TimeCell {
+                                label: "Maghrib"
+                                value: root.calTimes.maghrib
+                                onCommitted: function (text) { root.calSet("maghrib", text) }
+                            }
+                            TimeCell {
+                                label: "Isha"
+                                value: root.calTimes.isha
+                                onCommitted: function (text) { root.calSet("isha", text) }
+                            }
+                        }
+                    }
+                    Item {
+                        width: parent.width
+                        height: 34 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Match times"
+                            color: Theme.accent
+                            font.family: Theme.font
+                            font.pixelSize: 10.5 * root.s
+                            TapHandler { onTapped: root.calibrate() }
+                            Hit {}
+                        }
+                        Text {
+                            visible: root.activeMasjid() !== null
+                            anchors.right: parent.right
+                            anchors.rightMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Forget this masjid"
+                            color: Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9 * root.s
+                            TapHandler {
+                                onTapped: {
+                                    var m = root.activeMasjid();
+                                    if (m)
+                                        root.service.dropMasjid(m.id);
+                                }
+                            }
+                            Hit {}
+                        }
+                    }
+                    Text {
+                        width: parent.width
+                        visible: root.calMsg !== ""
+                        text: root.calMsg
+                        color: root.calGood ? Theme.accent : Theme.gold
+                        font.family: Theme.font
+                        font.pixelSize: 9.5 * root.s
                         wrapMode: Text.WordWrap
                     }
                 }
@@ -1166,8 +1460,10 @@ Item {
                     SettingRow {
                         label: "Location"
                         value: root.cityValue()
-                        // a custom masjid reopens its form; a preset opens the list
-                        onTapped: root.picker = root.sVal("city", "auto") === "custom" ? "custom" : "city"
+                        // the live masjid (or a custom one) reopens its form; a
+                        // preset opens the list
+                        onTapped: root.picker = (root.activeMasjid() || root.sVal("city", "auto") === "custom")
+                                  ? "custom" : "city"
                     }
                     SettingRow {
                         label: "Calculation"
@@ -1193,8 +1489,8 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             options: [{ value: "standard", label: "Standard" },
                                       { value: "hanafi", label: "Hanafi" }]
-                            current: root.sVal("asr", "standard")
-                            onPicked: function (value) { root.save("asr", value) }
+                            current: root.asrValue()
+                            onPicked: function (value) { root.saveField("asr", value) }
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
@@ -1273,33 +1569,33 @@ Item {
 
                     Stepper {
                         label: "Fajr"
-                        value: Number(root.sVal("offsetFajr", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetFajr", delta) }
+                        value: root.offsetValue("fajr")
+                        onStepped: function (delta) { root.bumpOffset("fajr", delta) }
                     }
                     Stepper {
                         label: "Sunrise"
-                        value: Number(root.sVal("offsetSunrise", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetSunrise", delta) }
+                        value: root.offsetValue("sunrise")
+                        onStepped: function (delta) { root.bumpOffset("sunrise", delta) }
                     }
                     Stepper {
                         label: "Dhuhr"
-                        value: Number(root.sVal("offsetDhuhr", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetDhuhr", delta) }
+                        value: root.offsetValue("dhuhr")
+                        onStepped: function (delta) { root.bumpOffset("dhuhr", delta) }
                     }
                     Stepper {
                         label: "Asr"
-                        value: Number(root.sVal("offsetAsr", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetAsr", delta) }
+                        value: root.offsetValue("asr")
+                        onStepped: function (delta) { root.bumpOffset("asr", delta) }
                     }
                     Stepper {
                         label: "Maghrib"
-                        value: Number(root.sVal("offsetMaghrib", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetMaghrib", delta) }
+                        value: root.offsetValue("maghrib")
+                        onStepped: function (delta) { root.bumpOffset("maghrib", delta) }
                     }
                     Stepper {
                         label: "Isha"
-                        value: Number(root.sVal("offsetIsha", 0))
-                        onStepped: function (delta) { root.bumpOffset("offsetIsha", delta) }
+                        value: root.offsetValue("isha")
+                        onStepped: function (delta) { root.bumpOffset("isha", delta) }
                     }
                 }
 

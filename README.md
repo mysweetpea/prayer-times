@@ -21,9 +21,15 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
 - 45 preset cities and ten calculation methods (MWL, ISNA, Egyptian, Karachi,
   Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
   the convention that country actually uses.
-- **Any local masjid, without a code change.** Settings → Location → "Custom
-  masjid…" takes a name and a latitude/longitude; the method and the six
-  offset steppers then tune it to that masjid's own printed timetable.
+- **Any local masjid, matched from its own timetable.** Settings → Location →
+  "New masjid…" takes a name, a latitude/longitude and today's five times; the
+  widget solves the two twilight angles and the minute corrections that
+  reproduce that table, saves the masjid, and uses it from then on. Several
+  masjids can be saved and switched between from the same list.
+- **Daylight saving is not a setting.** The solve is geometry plus whole
+  minutes of precaution, and each date is computed on its own offset, so the
+  same saved masjid is correct in January and in July — a fall-back morning
+  moves the clock, not the fit.
 - Honest about its own limits: a timezone no preset covers says so instead of
   quietly showing another city's times, and a date with no twilight says that
   instead of printing six dashes.
@@ -105,17 +111,44 @@ Clicking the glyph opens a 380 px panel:
   holidays dotted, a visible position bar on the right.
 - **HOLIDAYS** - the next six Islamic holidays with Gregorian date, Hijri date and
   a day countdown. Holidays within 30 days are marked in gold.
-- **SETTINGS** - the sliders glyph in the header. Location (including "Custom
-  masjid…": name + latitude/longitude typed straight into the panel) and
-  Calculation open scrollable lists; Asr, clock and Hijri shift are segmented;
-  the six prayer offsets are steppers. Every change writes straight to the
-  plugin's settings store and the panel recomputes immediately.
+- **SETTINGS** - the sliders glyph in the header. Location lists saved masjids
+  first, then "New masjid…" (name, coordinates, and the five-time matcher) and
+  the preset cities; Calculation opens a scrollable list; Asr, clock and Hijri
+  shift are segmented; the six prayer offsets are steppers. Every change writes
+  straight to the plugin's settings store and the panel recomputes immediately.
+  While a saved masjid is live, the method, Asr school and offsets shown are
+  that masjid's own, and editing them edits the masjid.
 
 While the panel is open the clock ticks once a second so the countdown runs;
 collapsed, it wakes twice a minute.
 
 The city header shows an `AUTO` tag while the location comes from the system
 timezone — a zone is not a city, so that is a starting point, not an answer.
+
+## Matching a masjid's own timetable
+
+Mosques publish a table, not an angle. Type today's five times once and the
+fit does the rest:
+
+1. The method you selected (ISNA by default) is tried first, with whole minutes
+   of precaution added — that is how most masjids publish, and it holds in
+   every season.
+2. If the table disagrees by more than five minutes, the two twilight angles are
+   solved instead (bisection over the same solar solver), which reproduces a
+   masjid on different angles — 18/17, 19.5/17.5 — to the minute.
+3. Asr is matched to the standard or the Hanafi shadow ratio, whichever the
+   table is closer to.
+4. A masjid that holds Isha a fixed interval after Maghrib (60–120 minutes)
+   has no angle: pick Umm al-Qura under Calculation first, then calibrate, and
+   the interval is kept.
+
+The fit refuses input that is out of order or an hour away from the calculated
+times — that is a wrong clock or a wrong AM/PM, not a correction — instead of
+silently moving every prayer.
+
+One day cannot tell a 0.2° angle apart from a one-minute precaution; the fit is
+within about two minutes of a printed table all year. Entering the times again
+replaces the saved masjid with the same name.
 
 ## Command line
 
