@@ -4,6 +4,10 @@ import QtQuick
 import Ryoku.PluginKit
 import Ryoku.PluginKit.Singletons
 
+// The panel is a timetable board, not a dashboard: one band for the prayer you
+// are waiting on, one horizontal rail for the whole day, then the tables. The
+// gear in the header opens settings, because the host's own settings renderer
+// lives two clicks away in Ryoku Hub and nobody finds it from the bar.
 Item {
     id: root
 
@@ -12,20 +16,23 @@ Item {
     property real s: 1
     property real widthBudget: 380
     property bool active: false
-    property string tab: "today"
+    property string tab: "today"            // today | week | month | holidays
+    property bool settingsOpen: false
+    property string picker: ""              // "" | city | method
 
-    // every dimension the panel draws comes from here: one place to tune, and the
-    // week and month tables can no longer drift apart from each other
+    // every dimension the panel draws comes from here, so the week, month and
+    // settings blocks cannot drift apart from each other
     readonly property QtObject m: QtObject {
         readonly property real s: root.s
         readonly property real pad: 14 * s
         readonly property real gap: 10 * s
-        readonly property real rowH: 22 * s
-        readonly property real headH: 18 * s
-        readonly property real dayCol: 44 * s
-        readonly property real ring: 100 * s
-        readonly property real gutter: 8 * s
-        readonly property int monthRows: 13
+        readonly property real rowH: 21 * s
+        readonly property real headH: 16 * s
+        readonly property real dayCol: 46 * s
+        readonly property real heroH: 60 * s
+        readonly property real stripH: 44 * s
+        readonly property real ctrlH: 20 * s
+        readonly property int visibleMonthRows: 13
     }
 
     readonly property var tabs: [
@@ -36,17 +43,288 @@ Item {
     ]
 
     readonly property var service: pluginApi ? pluginApi.mainInstance : null
+    readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
+    readonly property bool ready: service !== null && service.hasTimes
     readonly property int todayIndex: service ? service.todayIndex : 0
-    readonly property bool holidaySoon: service ? service.holidaySoon : false
+    readonly property bool board: root.tab === "today" && !root.settingsOpen && root.ready
 
     // the panel is the only view that needs seconds: while it is open the service
     // ticks once a second instead of once a minute
     onActiveChanged: if (service) service.panelOpen = active
+    // the service can finish loading after the host has already opened the panel
+    onServiceChanged: if (service) service.panelOpen = root.active
     Component.onDestruction: if (service) service.panelOpen = false
 
     implicitWidth: root.widthBudget
-    implicitHeight: service ? col.implicitHeight + 28 * s : unavailable.implicitHeight + 28 * s
+    // NOTE: never read `unavailable` here — it is declared at the end of the file,
+    // so a binding that touches it while the panel is still constructing throws
+    // once and then stays stuck at its first value (the whole panel collapses).
+    implicitHeight: root.m.pad * 2 + (root.service !== null ? col.implicitHeight : 20)
     Behavior on implicitHeight { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
+    function sVal(key, dflt) {
+        var v = st[key];
+        return (v === undefined || v === "" || v === null) ? dflt : v;
+    }
+    function save(key, value) {
+        if (root.pluginApi)
+            root.pluginApi.saveSetting(key, value);
+    }
+    function openSettings() {
+        root.settingsOpen = true;
+        root.picker = "";
+    }
+    function closeSettings() {
+        root.settingsOpen = false;
+        root.picker = "";
+    }
+    function labelOf(options, value) {
+        for (var i = 0; i < options.length; ++i)
+            if (options[i].value === value)
+                return options[i].label;
+        return value;
+    }
+    function cityValue() {
+        var id = root.sVal("city", "auto");
+        return root.labelOf(root.service ? root.service.cityOptions : [], id);
+    }
+    function methodValue() {
+        var id = root.sVal("method", "auto");
+        return root.labelOf(root.service ? root.service.methodOptions : [], id);
+    }
+
+    // the next prayer is "today's" only while its minute-of-day is still ahead;
+    // after Isha the service reports tomorrow's Fajr and no rail cell is current
+    function cellColor(row) {
+        if (!root.service)
+            return Theme.faint;
+        if (row.at === null || row.at === undefined)
+            return Theme.faint;
+        if (row.key === root.service.nextKey && root.service.nextAt <= 1440)
+            return root.service.isNow ? Theme.accent : Theme.bright;
+        return row.at <= root.service.now ? Theme.faint : Theme.dim;
+    }
+
+    // ---------------------------------------------------------------- building blocks
+
+    component Rule: Rectangle {
+        width: parent ? parent.width : 0
+        height: 1
+        color: Theme.hair
+    }
+
+    component Hit: HoverHandler {
+        cursorShape: Qt.PointingHandCursor
+    }
+
+    // one settings line: label left, value right, chevron when it opens a list
+    component SettingRow: Item {
+        id: srow
+        property string label: ""
+        property string value: ""
+        property bool opens: true
+        signal tapped()
+        width: parent ? parent.width : 0
+        height: 26 * root.s
+        Rectangle {
+            anchors.fill: parent
+            color: srowHover.hovered ? Theme.ghost : "transparent"
+            opacity: 0.35
+        }
+        Text {
+            id: srowLabel
+            anchors.left: parent.left
+            anchors.leftMargin: 6 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            text: srow.label
+            color: Theme.dim
+            font.family: Theme.font
+            font.pixelSize: 10.5 * root.s
+        }
+        GlyphIcon {
+            id: srowArrow
+            visible: srow.opens
+            anchors.right: parent.right
+            anchors.rightMargin: 2 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            width: 11 * root.s
+            height: 11 * root.s
+            name: "chevron-right"
+            color: Theme.faint
+            stroke: 1.6
+        }
+        Text {
+            id: srowValue
+            anchors.right: srowArrow.visible ? srowArrow.left : parent.right
+            anchors.rightMargin: (srowArrow.visible ? 4 : 6) * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, srow.width - srowLabel.implicitWidth - 34 * root.s)
+            text: srow.value
+            color: Theme.bright
+            font.family: Theme.mono
+            font.pixelSize: 10 * root.s
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideMiddle
+            maximumLineCount: 1
+        }
+        Rule { anchors.bottom: parent.bottom }
+        TapHandler { onTapped: srow.tapped() }
+        Hit { id: srowHover }
+    }
+
+    // two or three exclusive chips; the current one is outlined in the accent
+    component Segmented: Row {
+        id: seg
+        property var options: []
+        property string current: ""
+        signal picked(string value)
+        spacing: 2 * root.s
+        Repeater {
+            model: seg.options
+            delegate: Rectangle {
+                required property var modelData
+                width: segText.implicitWidth + 14 * root.s
+                height: root.m.ctrlH
+                color: modelData.value === seg.current
+                    ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14) : "transparent"
+                border.width: 1 * root.s
+                border.color: modelData.value === seg.current ? Theme.accent : Theme.hair
+                Text {
+                    id: segText
+                    anchors.centerIn: parent
+                    text: modelData.label
+                    color: modelData.value === seg.current ? Theme.bright : Theme.dim
+                    font.family: Theme.mono
+                    font.pixelSize: 9 * root.s
+                }
+                TapHandler { onTapped: seg.picked(modelData.value) }
+                Hit {}
+            }
+        }
+    }
+
+    // a whole-minute offset control: [-] +4 [+]
+    component Stepper: Item {
+        id: step
+        property string label: ""
+        property int value: 0
+        signal stepped(int delta)
+        width: parent ? parent.width : 0
+        height: 24 * root.s
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: 6 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            text: step.label
+            color: Theme.dim
+            font.family: Theme.font
+            font.pixelSize: 10 * root.s
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.rightMargin: 6 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2 * root.s
+            Rectangle {
+                width: root.m.ctrlH
+                height: root.m.ctrlH
+                color: minusHover.hovered ? Theme.ghost : "transparent"
+                border.width: 1 * root.s
+                border.color: Theme.hair
+                Text {
+                    anchors.centerIn: parent
+                    text: "−"
+                    color: Theme.dim
+                    font.family: Theme.mono
+                    font.pixelSize: 11 * root.s
+                }
+                TapHandler { onTapped: step.stepped(-1) }
+                Hit { id: minusHover }
+            }
+            Text {
+                width: 30 * root.s
+                height: root.m.ctrlH
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: (step.value > 0 ? "+" : "") + step.value
+                color: step.value === 0 ? Theme.faint : Theme.bright
+                font.family: Theme.mono
+                font.pixelSize: 10 * root.s
+            }
+            Rectangle {
+                width: root.m.ctrlH
+                height: root.m.ctrlH
+                color: plusHover.hovered ? Theme.ghost : "transparent"
+                border.width: 1 * root.s
+                border.color: Theme.hair
+                Text {
+                    anchors.centerIn: parent
+                    text: "+"
+                    color: Theme.dim
+                    font.family: Theme.mono
+                    font.pixelSize: 11 * root.s
+                }
+                TapHandler { onTapped: step.stepped(1) }
+                Hit { id: plusHover }
+            }
+        }
+    }
+
+    // the sub-view behind Location / Calculation: a scrollable radio list
+    component OptionList: Flickable {
+        id: olist
+        property var options: []
+        property string current: ""
+        signal picked(string value)
+        width: parent ? parent.width : 0
+        height: Math.min(contentHeight, 250 * root.s)
+        contentHeight: ocol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: ocol
+            width: olist.width
+            Repeater {
+                model: olist.options
+                delegate: Item {
+                    required property var modelData
+                    width: ocol.width
+                    height: 24 * root.s
+                    Rectangle {
+                        anchors.fill: parent
+                        color: orowHover.hovered ? Theme.ghost : "transparent"
+                        opacity: 0.35
+                    }
+                    Rectangle {
+                        visible: modelData.value === olist.current
+                        width: 2 * root.s
+                        height: 12 * root.s
+                        color: Theme.accent
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8 * root.s
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6 * root.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: modelData.value === olist.current ? Theme.bright : Theme.dim
+                        font.family: Theme.font
+                        font.pixelSize: 10.5 * root.s
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                    }
+                    Rule { anchors.bottom: parent.bottom }
+                    TapHandler { onTapped: olist.picked(modelData.value) }
+                    Hit { id: orowHover }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- panel
 
     Column {
         id: col
@@ -56,722 +334,858 @@ Item {
         spacing: root.m.gap
         visible: root.service !== null
 
+        // header: the city is the door to settings, the gear is the bell
         Item {
+            id: header
             width: parent.width
-            height: Math.max(cityText.implicitHeight, monthText.implicitHeight)
+            height: 22 * root.s
 
             Text {
-                id: cityText
+                id: headerTitle
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, parent.width - monthText.implicitWidth - 8 * root.s)
-                text: root.service ? root.service.cityName : ""
+                width: Math.max(0, parent.width - headerRight.width - 30 * root.s)
+                text: root.settingsOpen ? "Settings" : (root.service ? root.service.cityName : "")
                 color: Theme.bright
                 font.family: Theme.display
                 font.pixelSize: 17 * root.s
-                font.letterSpacing: 0.2 * root.s
                 elide: Text.ElideRight
                 maximumLineCount: 1
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onTapped: if (!root.settingsOpen) root.openSettings()
+                }
+                Hit {}
             }
 
-            Rectangle {
-                id: monthChip
+            Row {
+                id: headerRight
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: monthText.implicitWidth + 14 * root.s
-                height: monthText.implicitHeight + 6 * root.s
-                radius: Theme.radius
-                color: "transparent"
-                border.width: 1 * root.s
-                border.color: Theme.hair
+                spacing: 8 * root.s
+
+                Rectangle {
+                    visible: !root.settingsOpen && root.service && root.service.cityEstimated
+                    width: autoText.implicitWidth + 10 * root.s
+                    height: 14 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "transparent"
+                    border.width: 1 * root.s
+                    border.color: Theme.hair
+                    Text {
+                        id: autoText
+                        anchors.centerIn: parent
+                        text: "AUTO"
+                        color: Theme.faint
+                        font.family: Theme.mono
+                        font.pixelSize: 7.5 * root.s
+                        font.letterSpacing: 0.6
+                    }
+                }
 
                 Text {
-                    id: monthText
-                    anchors.centerIn: parent
-                    text: root.service ? root.service.monthShort : ""
-                    color: Theme.dim
+                    id: headerAction
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.settingsOpen ? "DONE" : (root.service ? root.service.monthShort : "")
+                    color: root.settingsOpen ? Theme.accent : Theme.faint
                     font.family: Theme.mono
-                    font.pixelSize: 10 * root.s
-                    font.letterSpacing: 0.4 * root.s
+                    font.pixelSize: root.settingsOpen ? 9 * root.s : 9.5 * root.s
+                    TapHandler {
+                        enabled: root.settingsOpen
+                        onTapped: root.closeSettings()
+                    }
+                    Hit {}
+                }
+
+                Item {
+                    id: gearBtn
+                    width: 18 * root.s
+                    height: 18 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -2 * root.s
+                        color: gearHover.hovered ? Theme.ghost : "transparent"
+                        opacity: 0.4
+                    }
+                    // three sliders, drawn here: the kit ships no settings glyph
+                    Item {
+                        anchors.centerIn: parent
+                        width: 13 * root.s
+                        height: 13 * root.s
+                        transform: Scale {
+                            xScale: 13 * root.s / 24
+                            yScale: 13 * root.s / 24
+                            origin.x: 0
+                            origin.y: 0
+                        }
+                        Repeater {
+                            model: [
+                                { y: 5, from: 3, to: 21, knob: 8 },
+                                { y: 12, from: 3, to: 21, knob: 16 },
+                                { y: 19, from: 3, to: 21, knob: 12 }
+                            ]
+                            delegate: Item {
+                                required property var modelData
+                                width: 24
+                                height: 24
+                                Rectangle {
+                                    x: modelData.from
+                                    y: modelData.y
+                                    width: modelData.to - modelData.from
+                                    height: 1.6
+                                    color: root.settingsOpen ? Theme.bright : Theme.dim
+                                }
+                                Rectangle {
+                                    x: modelData.knob - 1.6
+                                    y: modelData.y - 3
+                                    width: 3.2
+                                    height: 7
+                                    color: root.settingsOpen ? Theme.bright : Theme.dim
+                                }
+                            }
+                        }
+                    }
+                    TapHandler {
+                        onTapped: root.settingsOpen ? root.closeSettings() : root.openSettings()
+                    }
+                    Hit { id: gearHover }
                 }
             }
         }
 
         Text {
+            id: dateLine
             width: parent.width
+            visible: !root.settingsOpen
             text: root.service ? root.service.gregorianText + " · " + root.service.hijriText : ""
             color: Theme.dim
             font.family: Theme.font
             font.pixelSize: 10.5 * root.s
-            font.letterSpacing: 0.2 * root.s
             elide: Text.ElideRight
             maximumLineCount: 1
         }
 
-        // honest about the city: auto missed every preset, or the city sits in
-        // another timezone and its times are converted onto this clock
+        // honest about the city: no preset for this zone, or a city whose clock
+        // is not yours (gold is the only colour the panel raises)
         Text {
+            id: cityHint
             width: parent.width
-            visible: text.length > 0
+            visible: !root.settingsOpen && text.length > 0
             text: root.service ? root.service.cityHint : ""
             color: Theme.gold
-            opacity: 0.85
+            opacity: 0.9
             font.family: Theme.font
             font.pixelSize: 9.5 * root.s
             elide: Text.ElideRight
             maximumLineCount: 1
         }
 
-        Rectangle {
+        // ---- the band: what you are waiting for
+        Item {
+            id: hero
             width: parent.width
-            height: 1 * root.s
-            color: Theme.hair
-            opacity: 0.6
+            height: root.m.heroH
+            visible: root.board
+
+            Rectangle {
+                anchors.top: parent.top
+                width: parent.width
+                height: 1
+                color: Theme.hair
+            }
+
+            Text {
+                id: heroKicker
+                x: 0
+                y: 7 * root.s
+                text: root.service
+                    ? (root.service.isNow ? "NOW" : (root.service.nextAt > 1440 ? "TOMORROW" : "NEXT"))
+                    : ""
+                color: root.service && root.service.isNow ? Theme.accent : Theme.faint
+                font.family: Theme.mono
+                font.pixelSize: 8 * root.s
+                font.letterSpacing: 0.8
+            }
+
+            Text {
+                id: heroAt
+                x: heroKicker.width + 8 * root.s
+                y: heroKicker.y + 0.5 * root.s
+                text: root.service ? root.service.nextTimeText : ""
+                color: Theme.dim
+                font.family: Theme.mono
+                font.pixelSize: 9 * root.s
+            }
+
+            Text {
+                id: heroCount
+                anchors.right: parent.right
+                anchors.baseline: heroName.baseline
+                text: root.service
+                    ? (root.service.panelOpen ? root.service.countdownPrecise : root.service.countdownText)
+                    : ""
+                color: root.service && root.service.isNow ? Theme.accent : Theme.dim
+                font.family: Theme.mono
+                font.pixelSize: 13 * root.s
+            }
+
+            Text {
+                id: heroName
+                x: 0
+                y: 20 * root.s
+                text: root.service ? root.service.nextLabel : ""
+                color: Theme.bright
+                font.family: Theme.display
+                font.pixelSize: 26 * root.s
+                font.weight: Font.Medium
+            }
+
+            Rectangle {
+                id: heroTrack
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Theme.hair
+            }
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width * Math.max(0, Math.min(1, root.service ? root.service.progress : 0))
+                height: 2 * root.s
+                color: Theme.accent
+            }
         }
 
+        // ---- the rail: the whole day, six cells, one row
         Item {
+            id: strip
             width: parent.width
-            height: 28 * root.s
+            height: root.m.stripH
+            visible: root.board
 
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 6 * root.s
+            Repeater {
+                model: root.service ? root.service.rows : []
+                delegate: Item {
+                    required property var modelData
+                    required property int index
+                    x: index * (strip.width / 6)
+                    width: strip.width / 6
+                    height: strip.height
 
-                Repeater {
-                    model: root.tabs
+                    Text {
+                        id: cellLabel
+                        anchors.top: parent.top
+                        anchors.topMargin: 6 * root.s
+                        x: (strip.width / 6 - cellLabel.implicitWidth) / 2
+                        text: modelData.label ? modelData.label.toUpperCase() : ""
+                        color: Theme.faint
+                        font.family: Theme.mono
+                        font.pixelSize: 7.5 * root.s
+                        font.letterSpacing: 0.4
+                    }
 
-                    delegate: Rectangle {
-                        id: chip
-                        required property var modelData
-                        readonly property bool selected: root.tab === modelData.value
-                        readonly property bool hovered: chipHover.hovered
-                        width: Math.max(chipText.implicitWidth + 26 * root.s, 78 * root.s)
-                        height: 28 * root.s
-                        radius: Theme.radius
-                        color: selected ? Theme.accent : (hovered ? Theme.ghost : "transparent")
-                        border.width: selected ? 0 : 1 * root.s
-                        border.color: Theme.hair
-
-                        HoverHandler {
-                            id: chipHover
-                            cursorShape: Qt.PointingHandCursor
-                        }
-
-                        Text {
-                            id: chipText
-                            anchors.centerIn: parent
-                            text: chip.modelData.label
-                            color: root.tab === chip.modelData.value ? Theme.cardBot : Theme.dim
-                            font.family: Theme.font
-                            font.pixelSize: 10 * root.s
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 0.6 * root.s
-                        }
-
-                        TapHandler {
-                            onTapped: root.tab = chip.modelData.value
-                        }
+                    Text {
+                        anchors.top: cellLabel.bottom
+                        anchors.topMargin: 4 * root.s
+                        x: (strip.width / 6 - width) / 2
+                        text: modelData.timeShort
+                        color: root.cellColor(modelData)
+                        font.family: Theme.mono
+                        font.pixelSize: 11 * root.s
                     }
                 }
             }
         }
 
-        Item {
-            visible: root.tab === "today"
-            opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
+        // ---- tabs
+        Row {
+            id: tabRow
             width: parent.width
-            height: todayColumn.implicitHeight
+            height: 22 * root.s
+            spacing: 16 * root.s
+            visible: !root.settingsOpen
+
+            Repeater {
+                model: root.tabs
+                delegate: Item {
+                    required property var modelData
+                    width: tabText.implicitWidth
+                    height: tabRow.height
+
+                    Text {
+                        id: tabText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: root.tab === modelData.value ? Theme.bright : Theme.faint
+                        font.family: Theme.mono
+                        font.pixelSize: 9 * root.s
+                        font.letterSpacing: 0.6
+                    }
+
+                    Rectangle {
+                        visible: root.tab === modelData.value
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 2 * root.s
+                        color: Theme.accent
+                    }
+
+                    TapHandler {
+                        onTapped: {
+                            root.settingsOpen = false;
+                            root.tab = modelData.value;
+                        }
+                    }
+                    Hit {}
+                }
+            }
+        }
+
+        // ---- tables
+        Item {
+            id: weekSection
+            width: parent.width
+            height: root.tab === "week" && !root.settingsOpen
+                ? root.m.headH + (root.service ? root.service.weekRows.length : 0) * root.m.rowH : 0
+            visible: root.tab === "week" && !root.settingsOpen
 
             Column {
-                id: todayColumn
                 width: parent.width
-                spacing: 4 * root.s
+                spacing: 0
 
                 Item {
-                    id: ringItem
-                    width: root.m.ring
-                    height: ring.height + 4 * root.s
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    property real shownProgress: root.service ? root.service.progress : 0
-                    Behavior on shownProgress { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
-                    onShownProgressChanged: ring.requestPaint()
-
-                    Canvas {
-                        id: ring
-                        width: root.m.ring
-                        height: root.m.ring
-
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            var ctx = getContext("2d");
-                            ctx.clearRect(0, 0, width, height);
-                            var cx = width / 2;
-                            var cy = height / 2;
-                            var radius = (width - 6 * root.s) / 2;
-                            ctx.lineCap = "round";
-
-                            ctx.beginPath();
-                            ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-                            ctx.lineWidth = 2.4 * root.s;
-                            ctx.strokeStyle = Theme.hair;
-                            ctx.stroke();
-
-                            var amount = Math.max(0, Math.min(1, ringItem.shownProgress));
-                            if (amount > 0) {
-                                var tip = -Math.PI / 2 + Math.PI * 2 * amount;
-                                // soft halo under the lit arc, then the arc, then the tip
-                                ctx.beginPath();
-                                ctx.arc(cx, cy, radius, -Math.PI / 2, tip);
-                                ctx.lineWidth = 7 * root.s;
-                                ctx.globalAlpha = 0.15;
-                                ctx.strokeStyle = Theme.accent;
-                                ctx.stroke();
-                                ctx.globalAlpha = 1;
-                                ctx.beginPath();
-                                ctx.arc(cx, cy, radius, -Math.PI / 2, tip);
-                                ctx.lineWidth = 2.4 * root.s;
-                                ctx.strokeStyle = Theme.accent;
-                                ctx.stroke();
-                                ctx.beginPath();
-                                ctx.arc(cx + Math.cos(tip) * radius, cy + Math.sin(tip) * radius, 2.6 * root.s, 0, Math.PI * 2);
-                                ctx.fillStyle = Theme.accent;
-                                ctx.fill();
-                            }
-                        }
-                    }
-
-                    Column {
-                        anchors.centerIn: ring
-                        anchors.verticalCenterOffset: 2 * root.s
-                        spacing: 2 * root.s
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.service ? root.service.countdownPrecise : ""
-                            color: Theme.bright
+                    width: parent.width
+                    height: root.m.headH
+                    Repeater {
+                        model: ["FAJR", "SUNRISE", "DHUHR", "ASR", "MAGHRIB", "ISHA"]
+                        delegate: Text {
+                            required property var modelData
+                            required property int index
+                            x: root.m.dayCol + index * ((weekSection.width - root.m.dayCol) / 6)
+                            width: (weekSection.width - root.m.dayCol) / 6
+                            y: (root.m.rowH - height) / 2
+                            text: modelData
+                            color: Theme.faint
                             font.family: Theme.mono
-                            font.pixelSize: 15 * root.s
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 0.3 * root.s
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.service && root.service.nextLabel ? ("TO " + root.service.nextLabel.toUpperCase()) : ""
-                            color: Theme.dim
-                            font.family: Theme.mono
-                            font.pixelSize: 8 * root.s
-                            font.letterSpacing: 0.7 * root.s
+                            font.pixelSize: 7.5 * root.s
+                            font.letterSpacing: 0.4
+                            horizontalAlignment: Text.AlignRight
+                            rightPadding: 6 * root.s
                         }
                     }
                 }
 
                 Repeater {
-                    model: root.service ? root.service.rows : []
-
+                    model: root.service ? root.service.weekRows : []
                     delegate: Item {
-                        id: prayerRow
                         required property var modelData
-                        readonly property bool rowNow: root.service !== null && root.service.isNow
-                                                       && root.service.nextKey === modelData.key
-                                                       && modelData.at === root.service.nextAt
-                        readonly property bool rowNext: root.service !== null && !rowNow
-                                && modelData.at !== null && modelData.at === root.service.nextAt
-                                && modelData.at >= root.service.now   // not the same minute tomorrow
-                                                        && modelData.at !== null && modelData.at === root.service.nextAt
-                        readonly property bool rowPast: root.service !== null && modelData.at !== null
-                                                        && modelData.at < root.service.now && !rowNow
-                        width: todayColumn.width
-                        height: 26 * root.s
-                        opacity: rowPast ? 0.45 : 1
-
+                        width: weekSection.width
+                        height: root.m.rowH
                         Rectangle {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 2.5 * root.s
-                            height: 22 * root.s
-                            radius: Theme.radius
+                            visible: modelData.today
+                            width: 2 * root.s
+                            height: 12 * root.s
                             color: Theme.accent
-                            visible: prayerRow.rowNext
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
                         }
-
+                        Rectangle {
+                            visible: modelData.holiday !== ""
+                            width: 3 * root.s
+                            height: 3 * root.s
+                            color: Theme.gold
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
                         Text {
                             anchors.left: parent.left
-                            anchors.leftMargin: 10 * root.s
+                            anchors.leftMargin: 8 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            text: prayerRow.modelData.label
-                            color: prayerRow.rowNext ? Theme.bright : Theme.dim
+                            text: modelData.day
+                            color: modelData.today ? Theme.bright : Theme.dim
                             font.family: Theme.font
-                            font.pixelSize: 12.5 * root.s
-                        }
-
-                        Text {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: prayerRow.modelData.time
-                            color: prayerRow.rowNow ? Theme.accent : (prayerRow.rowNext ? Theme.bright : Theme.dim)
-                            font.family: Theme.mono
-                            font.pixelSize: 12.5 * root.s
-                        }
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 1 * root.s
-                    color: Theme.hair
-                    visible: root.service !== null && root.service.nightText.length > 0
-                }
-
-                Text {
-                    width: parent.width
-                    visible: text.length > 0
-                    topPadding: 4 * root.s
-                    text: root.service ? root.service.nightText : ""
-                    color: Theme.dim
-                    font.family: Theme.mono
-                    font.pixelSize: 10.5 * root.s
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                }
-
-                Text {
-                    width: parent.width
-                    visible: root.service !== null && root.service.twilightMissing
-                    text: "No twilight at this latitude today · pick a high-latitude rule in Settings"
-                    color: Theme.gold
-                    opacity: 0.85
-                    font.family: Theme.font
-                    font.pixelSize: 9.5 * root.s
-                    wrapMode: Text.WordWrap
-                }
-
-                Item {
-                    width: parent.width
-                    height: 6 * root.s
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 1 * root.s
-                    color: Theme.hair
-                }
-
-                Row {
-                    width: parent.width
-                    spacing: 14 * root.s
-
-                    Item {
-                        width: (parent.width - 14 * root.s) / 2
-                        height: qiblaLabel.implicitHeight
-
-                        Text {
-                            id: qiblaLabel
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width
-                            text: root.service ? root.service.qiblaText : ""
-                            color: Theme.faint
-                            font.family: Theme.mono
                             font.pixelSize: 10 * root.s
-                            elide: Text.ElideRight
                         }
-                    }
-
-                    Item {
-                        width: (parent.width - 8 * root.s) / 2
-                        height: holidayText.implicitHeight
-
-                        Text {
-                            id: holidayText
-                            width: parent.width - 16 * root.s
-                            horizontalAlignment: Text.AlignRight
-                            text: root.service ? (root.service.holidayToday || root.service.nextHolidayText) : ""
-                            color: root.holidaySoon ? Theme.gold : Theme.dim
-                            font.family: Theme.mono
-                            font.pixelSize: 10 * root.s
-                            elide: Text.ElideRight
+                        Repeater {
+                            model: [modelData.fajr, modelData.sunrise, modelData.dhuhr,
+                                    modelData.asr, modelData.maghrib, modelData.isha]
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                x: root.m.dayCol + index * ((weekSection.width - root.m.dayCol) / 6)
+                                width: (weekSection.width - root.m.dayCol) / 6
+                                y: (root.m.rowH - height) / 2
+                                text: modelData
+                                color: Theme.dim
+                                font.family: Theme.mono
+                                font.pixelSize: 9.5 * root.s
+                                horizontalAlignment: Text.AlignRight
+                                rightPadding: 6 * root.s
+                            }
                         }
-
-                        GlyphIcon {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 13 * root.s
-                            height: 13 * root.s
-                            name: "chevron-right"
-                            color: root.holidaySoon ? Theme.gold : Theme.dim
-                            stroke: 2.6
-                        }
-
-                        HoverHandler {
-                            cursorShape: Qt.PointingHandCursor
-                        }
-
-                        TapHandler {
-                            onTapped: root.tab = "holidays"
-                        }
+                        Rule { anchors.bottom: parent.bottom }
                     }
                 }
             }
         }
 
-        Column {
-            id: weekTable
-            visible: root.tab === "week"
-            opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
+        Item {
+            id: monthSection
             width: parent.width
-            property var dayRows: root.service ? root.service.weekRows : []
-            property real scale: root.s
-            readonly property real rowH: root.m.rowH
-            readonly property real headH: root.m.headH
-            readonly property real dayCol: root.m.dayCol
+            height: root.tab === "month" && !root.settingsOpen
+                ? root.m.headH + root.m.visibleMonthRows * root.m.rowH : 0
+            visible: root.tab === "month" && !root.settingsOpen
 
-            Row {
-                id: weekHeader
+            Item {
+                id: monthHead
                 width: parent.width
-                height: weekTable.headH
-
-                Text {
-                    width: weekTable.dayCol
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "DAY"
-                    leftPadding: 8 * (weekTable.scale)
-                    color: Theme.faint
-                    font.family: Theme.mono
-                    font.pixelSize: 8 * weekTable.scale
-                }
-
+                height: root.m.headH
                 Repeater {
-                    model: root.service ? root.service.prayerShortLabels : []
+                    model: ["FAJR", "SUNRISE", "DHUHR", "ASR", "MAGHRIB", "ISHA"]
                     delegate: Text {
-                        required property string modelData
-                        width: (weekHeader.width - weekTable.dayCol) / 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        horizontalAlignment: Text.AlignRight
-                        rightPadding: 2 * weekTable.scale
+                        required property var modelData
+                        required property int index
+                        x: root.m.dayCol + index * ((monthSection.width - root.m.dayCol) / 6)
+                        width: (monthSection.width - root.m.dayCol) / 6
+                        y: (root.m.rowH - height) / 2
                         text: modelData
                         color: Theme.faint
                         font.family: Theme.mono
-                        font.pixelSize: 8 * weekTable.scale
+                        font.pixelSize: 7.5 * root.s
+                        font.letterSpacing: 0.4
+                        horizontalAlignment: Text.AlignRight
+                        rightPadding: 6 * root.s
                     }
                 }
             }
 
-            Repeater {
-                model: weekTable.dayRows
-                delegate: Item {
-                    id: weekRow
-                    required property var modelData
-                    width: weekTable.width
-                    height: weekTable.rowH
-
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: weekRow.modelData.today
-                        color: Theme.accent
-                        opacity: 0.20
-                        radius: Theme.radius
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 3 * weekTable.scale
-                        height: 13 * weekTable.scale
-                        radius: Theme.radius
-                        visible: weekRow.modelData.today
-                        color: Theme.accent
-                    }
-
-                    Rectangle {
-                        x: 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 4 * weekTable.scale
-                        height: 4 * weekTable.scale
-                        radius: Theme.radius
-                        visible: weekRow.modelData.holiday.length > 0
-                        color: Theme.gold
-                    }
-
-                    Text {
-                        x: 8 * weekTable.scale
-                        width: weekTable.dayCol - 10 * weekTable.scale
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: weekRow.modelData.day
-                        color: weekRow.modelData.today ? Theme.bright : Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 10 * weekTable.scale
-                        font.weight: weekRow.modelData.today ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                    }
-
-                    Row {
-                        id: weekTimes
-                        x: weekTable.dayCol
-                        width: parent.width - x
-                        height: parent.height
-
-                        Repeater {
-                            model: root.service ? root.service.prayerKeys : []
-                            delegate: Text {
-                                id: weekTime
-                                required property string modelData
-                                width: weekTimes.width / 6
-                                height: weekTimes.height
-                                verticalAlignment: Text.AlignVCenter
-                                horizontalAlignment: Text.AlignRight
-                                text: weekRow.modelData[modelData]
-                                color: weekRow.modelData.today ? Theme.bright : Theme.dim
-                                font.family: Theme.mono
-                                font.pixelSize: 10 * weekTable.scale
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Column {
-            id: monthSection
-            visible: root.tab === "month"
-            opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
-            width: parent.width
-            spacing: 2 * root.s
-
-                    Row {
-                        id: monthHeader
-                        width: parent.width - 10 * monthTable.scale
-                        height: monthTable.headH
-
-                        Text {
-                            width: monthTable.dayCol
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "DAY"
-                            leftPadding: 8 * (monthTable.scale)
-                            color: Theme.faint
-                            font.family: Theme.mono
-                            font.pixelSize: 8 * monthTable.scale
-                        }
-
-                        Repeater {
-                            model: root.service ? root.service.prayerShortLabels : []
-                            delegate: Text {
-                                required property string modelData
-                                width: (monthHeader.width - monthTable.dayCol) / 6
-                                anchors.verticalCenter: parent.verticalCenter
-                                horizontalAlignment: Text.AlignRight
-                                rightPadding: 2 * monthTable.scale
-                                text: modelData
-                                color: Theme.faint
-                                font.family: Theme.mono
-                                font.pixelSize: 8 * monthTable.scale
-                            }
-                        }
-                    }
             Flickable {
                 id: monthFlick
+                y: root.m.headH
                 width: parent.width
-                height: Math.min(contentHeight, root.m.rowH * root.m.monthRows)
-                contentWidth: width
-                contentHeight: monthTable.implicitHeight
-                contentY: root.tab === "month" ? Math.max(0, (root.todayIndex - 4) * root.m.rowH) : 0
+                height: root.m.visibleMonthRows * root.m.rowH
+                contentHeight: monthCol.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
+                function centre() {
+                    var maxY = Math.max(0, contentHeight - height);
+                    contentY = Math.max(0, Math.min(maxY, (root.todayIndex - 6) * root.m.rowH));
+                }
+                onVisibleChanged: if (visible) Qt.callLater(centre)
+                Component.onCompleted: Qt.callLater(centre)
+
                 Column {
-                    id: monthTable
+                    id: monthCol
                     width: monthFlick.width
-                    property var dayRows: root.service ? root.service.monthRows : []
-                    property real scale: root.s
-                readonly property real rowH: root.m.rowH
-                readonly property real headH: root.m.headH
-                readonly property real dayCol: root.m.dayCol
-
-
+                    spacing: 0
                     Repeater {
-                        model: monthTable.dayRows
+                        model: root.service ? root.service.monthRows : []
                         delegate: Item {
-                            id: monthRow
                             required property var modelData
                             required property int index
-                            width: monthTable.width
-                            height: monthTable.rowH
-
+                            width: monthCol.width
+                            height: root.m.rowH
                             Rectangle {
-                                anchors.fill: parent
-                                visible: monthRow.modelData.today
+                                visible: modelData.today
+                                width: 2 * root.s
+                                height: 12 * root.s
                                 color: Theme.accent
-                                opacity: 0.20
-                                radius: Theme.radius
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: 1 * root.s
-                                color: Theme.dim
-                                opacity: 0.45
-                                visible: monthRow.index > 0 && monthRow.index % 7 === 0
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 3 * monthTable.scale
-                                height: 13 * monthTable.scale
-                                radius: Theme.radius
-                                visible: monthRow.modelData.today
-                                color: Theme.accent
-                            }
-
-                            Rectangle {
                                 x: 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 4 * monthTable.scale
-                                height: 4 * monthTable.scale
-                                radius: Theme.radius
-                                visible: monthRow.modelData.holiday.length > 0
+                                y: (root.m.rowH - height) / 2
+                            }
+                            Rectangle {
+                                visible: modelData.holiday !== ""
+                                width: 4 * root.s
+                                height: 4 * root.s
                                 color: Theme.gold
+                                x: parent ? parent.width - width - 2 * root.s : 0
+                                y: (root.m.rowH - height) / 2
                             }
-
                             Text {
-                                x: 8 * monthTable.scale
-                                width: monthTable.dayCol - 10 * monthTable.scale
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: monthRow.modelData.day
-                                color: monthRow.modelData.today ? Theme.bright : Theme.dim
+                                x: 8 * root.s
+                                y: (root.m.rowH - height) / 2
+                                text: modelData.day
+                                color: modelData.today ? Theme.bright : Theme.dim
                                 font.family: Theme.font
-                                font.pixelSize: 10 * monthTable.scale
-                                font.weight: monthRow.modelData.today ? Font.DemiBold : Font.Normal
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
+                                font.pixelSize: 10 * root.s
                             }
-
-                            Row {
-                                id: monthTimes
-                                x: monthTable.dayCol
-                                width: parent.width - x - 10 * monthTable.scale
-                                height: parent.height
-
-                                Repeater {
-                                    model: root.service ? root.service.prayerKeys : []
-                                    delegate: Text {
-                                        id: monthTime
-                                        required property string modelData
-                                        width: monthTimes.width / 6
-                                        height: monthTimes.height
-                                        verticalAlignment: Text.AlignVCenter
-                                        horizontalAlignment: Text.AlignRight
-                                        text: monthRow.modelData[modelData]
-                                        color: monthRow.modelData.today ? Theme.bright : Theme.dim
-                                        font.family: Theme.mono
-                                        font.pixelSize: 10 * monthTable.scale
-                                    }
+                            Repeater {
+                                model: [modelData.fajr, modelData.sunrise, modelData.dhuhr,
+                                        modelData.asr, modelData.maghrib, modelData.isha]
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    x: root.m.dayCol + index * ((monthSection.width - root.m.dayCol) / 6)
+                                    width: (monthSection.width - root.m.dayCol) / 6
+                                    y: (root.m.rowH - height) / 2
+                                    text: modelData
+                                    color: Theme.dim
+                                    font.family: Theme.mono
+                                    font.pixelSize: 9.5 * root.s
+                                    horizontalAlignment: Text.AlignRight
+                                    rightPadding: 6 * root.s
                                 }
                             }
+                            Rectangle { width: monthCol.width; y: root.m.rowH - 1; height: 1; color: Theme.hair }
                         }
                     }
                 }
+            }
 
-                // visible scroll affordance: the month table is taller than its viewport
+            // the month scrolls; say so instead of letting the last row look cut
+            Item {
+                visible: monthFlick.contentHeight > monthFlick.height
+                width: 2 * root.s
+                x: parent.width + 4 * root.s
+                y: root.m.headH
+                height: monthFlick.height
                 Rectangle {
-                    id: monthThumb
-                    readonly property real track: monthFlick.height - height
-                    readonly property real span: Math.max(1, monthFlick.contentHeight - monthFlick.height)
-                    x: monthFlick.width - width - 2 * root.s
-                    width: 3 * root.s
-                    radius: 1.5 * root.s
+                    anchors.fill: parent
                     color: Theme.hair
                     opacity: 0.7
-                    visible: monthFlick.contentHeight > monthFlick.height
-                    height: Math.max(24 * root.s, monthFlick.height * monthFlick.height / Math.max(1, monthFlick.contentHeight))
-                    y: monthFlick.contentY + track * (monthFlick.contentY / span)
+                }
+                Rectangle {
+                    width: parent.width
+                    height: Math.max(20 * root.s, monthFlick.height * monthFlick.height / Math.max(1, monthFlick.contentHeight))
+                    y: (monthFlick.height - height) * (monthFlick.contentY / Math.max(1, monthFlick.contentHeight - monthFlick.height))
+                    color: Theme.dim
                 }
             }
         }
 
-        // upcoming holidays: the next six, not just the nearest
-        Column {
-            id: holidayView
-            visible: root.tab === "holidays"
-            opacity: visible ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
+        // ---- holidays
+        Item {
+            id: holidaySection
             width: parent.width
-            spacing: 0
+            height: root.tab === "holidays" && !root.settingsOpen
+                ? (root.service ? root.service.holidayRows.length : 0) * 38 * root.s : 0
+            visible: root.tab === "holidays" && !root.settingsOpen
 
-            Repeater {
-                model: root.service ? root.service.holidayRows : []
-
-                delegate: Item {
-                    id: holRow
-                    required property var modelData
-                    required property int index
-                    width: holidayView.width
-                    height: 40 * root.s
-
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 1 * root.s
-                        color: Theme.hair
-                        visible: holRow.index > 0
-                    }
-
-                    Rectangle {
-                        x: 1 * root.s
-                        width: 5 * root.s
-                        height: width
-                        radius: width / 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: holRow.modelData.soon ? Theme.gold : Theme.hair
-                    }
-
-                    Column {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 15 * root.s
-                        anchors.right: parent.right
-                        anchors.rightMargin: 70 * root.s
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 2 * root.s
-
+            Column {
+                width: parent.width
+                spacing: 0
+                Repeater {
+                    model: root.service ? root.service.holidayRows : []
+                    delegate: Item {
+                        required property var modelData
+                        width: holidaySection.width
+                        height: 38 * root.s
                         Text {
-                            width: parent.width
-                            text: holRow.modelData.name
-                            color: Theme.bright
+                            id: hName
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.topMargin: 5 * root.s
+                            anchors.right: hWhen.left
+                            anchors.rightMargin: 8 * root.s
+                            text: modelData.name
+                            color: modelData.soon ? Theme.gold : Theme.bright
                             font.family: Theme.font
-                            font.pixelSize: 12 * root.s
+                            font.pixelSize: 11.5 * root.s
                             elide: Text.ElideRight
+                            maximumLineCount: 1
                         }
-
                         Text {
-                            width: parent.width
-                            text: holRow.modelData.date + "  \u00b7  " + holRow.modelData.hijri
-                            color: Theme.faint
+                            id: hWhen
+                            anchors.right: parent.right
+                            anchors.baseline: hName.baseline
+                            text: modelData.when
+                            color: Theme.dim
                             font.family: Theme.mono
                             font.pixelSize: 9 * root.s
-                            elide: Text.ElideRight
                         }
-                    }
-
-                    Text {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: holRow.modelData.when
-                        color: holRow.modelData.soon ? Theme.gold : Theme.dim
-                        font.family: Theme.mono
-                        font.pixelSize: 9.5 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.top: hName.bottom
+                            anchors.topMargin: 3 * root.s
+                            text: modelData.date + " · " + modelData.hijri
+                            color: Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9.5 * root.s
+                            elide: Text.ElideRight
+                            width: parent.width
+                            maximumLineCount: 1
+                        }
+                        Rule { anchors.bottom: parent.bottom }
                     }
                 }
             }
         }
 
+        // ---- settings
+        Item {
+            id: settingsSection
+            width: parent.width
+            height: root.settingsOpen ? settingsCol.implicitHeight : 0
+            visible: root.settingsOpen
+
+            Column {
+                id: settingsCol
+                width: parent.width
+                spacing: root.m.gap
+
+                // sub-view header
+                Item {
+                    width: parent.width
+                    height: root.picker === "" ? 0 : 20 * root.s
+                    visible: root.picker !== ""
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "‹  " + (root.picker === "city" ? "Location" : "Calculation method")
+                        color: Theme.accent
+                        font.family: Theme.mono
+                        font.pixelSize: 9.5 * root.s
+                        TapHandler {
+                            onTapped: root.picker = "";
+                        }
+                        Hit {}
+                    }
+                }
+
+                OptionList {
+                    visible: root.picker !== ""
+                    options: root.picker === "city"
+                        ? (root.service ? root.service.cityOptions : [])
+                        : (root.service ? root.service.methodOptions : [])
+                    current: root.picker === "city" ? root.sVal("city", "auto") : root.sVal("method", "auto")
+                    onPicked: function (value) {
+                        root.save(root.picker === "city" ? "city" : "method", value);
+                        root.picker = "";
+                    }
+                }
+
+                // main settings list
+                Column {
+                    width: parent.width
+                    spacing: 0
+                    visible: root.picker === ""
+
+                    SettingRow {
+                        label: "Location"
+                        value: root.cityValue()
+                        onTapped: root.picker = "city"
+                    }
+                    SettingRow {
+                        label: "Calculation"
+                        value: root.methodValue()
+                        onTapped: root.picker = "method"
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 26 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Asr"
+                            color: Theme.dim
+                            font.family: Theme.font
+                            font.pixelSize: 10.5 * root.s
+                        }
+                        Segmented {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            options: [{ value: "standard", label: "Standard" },
+                                      { value: "hanafi", label: "Hanafi" }]
+                            current: root.sVal("asr", "standard")
+                            onPicked: function (value) { root.save("asr", value) }
+                        }
+                        Rule { anchors.bottom: parent.bottom }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 26 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Clock"
+                            color: Theme.dim
+                            font.family: Theme.font
+                            font.pixelSize: 10.5 * root.s
+                        }
+                        Segmented {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            options: [{ value: "12", label: "12h" },
+                                      { value: "24", label: "24h" }]
+                            current: root.sVal("clock24", false) ? "24" : "12"
+                            onPicked: function (value) { root.save("clock24", value === "24") }
+                        }
+                        Rule { anchors.bottom: parent.bottom }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 26 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Hijri date"
+                            color: Theme.dim
+                            font.family: Theme.font
+                            font.pixelSize: 10.5 * root.s
+                        }
+                        Segmented {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 6 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            options: [{ value: "-1", label: "−1" },
+                                      { value: "0", label: "0" },
+                                      { value: "1", label: "+1" }]
+                            current: String(root.sVal("hijriAdjust", 0))
+                            onPicked: function (value) { root.save("hijriAdjust", Number(value)) }
+                        }
+                        Rule { anchors.bottom: parent.bottom }
+                    }
+                }
+
+                // offsets, one minute per press: the knob for matching a masjid
+                // that prints its own timetable
+                Column {
+                    width: parent.width
+                    spacing: 0
+                    visible: root.picker === ""
+
+                    Item {
+                        width: parent.width
+                        height: 20 * root.s
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6 * root.s
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 4 * root.s
+                            text: "OFFSETS · MINUTES"
+                            color: Theme.faint
+                            font.family: Theme.mono
+                            font.pixelSize: 7.5 * root.s
+                            font.letterSpacing: 0.6
+                        }
+                    }
+
+                    Stepper {
+                        label: "Fajr"
+                        value: Number(root.sVal("offsetFajr", 0))
+                        onStepped: function (delta) { root.save("offsetFajr", Math.max(-30, Math.min(30, Number(root.sVal("offsetFajr", 0)) + delta))) }
+                    }
+                    Stepper {
+                        label: "Sunrise"
+                        value: Number(root.sVal("offsetSunrise", 0))
+                        onStepped: function (delta) { root.save("offsetSunrise", Math.max(-30, Math.min(30, Number(root.sVal("offsetSunrise", 0)) + delta))) }
+                    }
+                    Stepper {
+                        label: "Dhuhr"
+                        value: Number(root.sVal("offsetDhuhr", 0))
+                        onStepped: function (delta) { root.save("offsetDhuhr", Math.max(-30, Math.min(30, Number(root.sVal("offsetDhuhr", 0)) + delta))) }
+                    }
+                    Stepper {
+                        label: "Asr"
+                        value: Number(root.sVal("offsetAsr", 0))
+                        onStepped: function (delta) { root.save("offsetAsr", Math.max(-30, Math.min(30, Number(root.sVal("offsetAsr", 0)) + delta))) }
+                    }
+                    Stepper {
+                        label: "Maghrib"
+                        value: Number(root.sVal("offsetMaghrib", 0))
+                        onStepped: function (delta) { root.save("offsetMaghrib", Math.max(-30, Math.min(30, Number(root.sVal("offsetMaghrib", 0)) + delta))) }
+                    }
+                    Stepper {
+                        label: "Isha"
+                        value: Number(root.sVal("offsetIsha", 0))
+                        onStepped: function (delta) { root.save("offsetIsha", Math.max(-30, Math.min(30, Number(root.sVal("offsetIsha", 0)) + delta))) }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: root.picker === "" && root.service && root.service.twilightMissing
+                    text: "The sun does not reach this angle today. Pick a high-latitude rule in Ryoku Hub → Add-ons."
+                    color: Theme.gold
+                    opacity: 0.9
+                    font.family: Theme.font
+                    font.pixelSize: 9 * root.s
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
+
+        // ---- footer: the night, the qibla, the next holiday
+        Item {
+            id: footer
+            width: parent.width
+            height: visible ? (root.service && root.service.nightText !== "" ? 40 * root.s : 22 * root.s) : 0
+            visible: !root.settingsOpen
+
+            Rectangle {
+                anchors.top: parent.top
+                width: parent.width
+                height: 1
+                color: Theme.hair
+            }
+
+            Text {
+                id: nightText
+                anchors.top: parent.top
+                anchors.topMargin: 6 * root.s
+                width: parent.width
+                visible: text.length > 0
+                text: root.service ? root.service.nightText : ""
+                color: Theme.faint
+                font.family: Theme.mono
+                font.pixelSize: 9 * root.s
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+
+            Text {
+                id: qiblaText
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                text: root.service ? root.service.qiblaText : ""
+                color: Theme.faint
+                font.family: Theme.mono
+                font.pixelSize: 9 * root.s
+            }
+
+            Row {
+                id: holidayLink
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                spacing: 4 * root.s
+                visible: textItem.text.length > 0
+                Text {
+                    id: textItem
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.service ? root.service.nextHolidayText : ""
+                    color: root.service && root.service.holidaySoon ? Theme.gold : Theme.dim
+                    font.family: Theme.mono
+                    font.pixelSize: 9 * root.s
+                }
+                GlyphIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 10 * root.s
+                    height: 10 * root.s
+                    name: "chevron-right"
+                    color: root.service && root.service.holidaySoon ? Theme.gold : Theme.dim
+                    stroke: 1.6
+                }
+            }
+
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onTapped: {
+                    root.settingsOpen = false;
+                    root.tab = "holidays";
+                }
+            }
+        }
     }
 
     Text {
@@ -779,8 +1193,8 @@ Item {
         anchors.centerIn: parent
         visible: root.service === null
         text: "Prayer times unavailable"
-        color: Theme.dim
+        color: Theme.faint
         font.family: Theme.font
-        font.pixelSize: 12 * root.s
+        font.pixelSize: 11 * root.s
     }
 }

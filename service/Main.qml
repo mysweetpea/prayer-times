@@ -57,6 +57,30 @@ Item {
     property bool clock24: false
     property int hijriAdjust: 0
 
+    // settings surface: what the panel's pickers list, and what is currently on
+    readonly property string configuredCity: s("city", "auto")
+    readonly property string configuredMethod: s("method", "auto")
+    property string methodId: "isna"        // effective, after "auto" resolves
+    readonly property var cityOptions: {
+        var out = [{ value: "auto", label: "Auto (from timezone)" }];
+        for (var i = 0; i < C.CITIES.length; ++i)
+            out.push({ value: C.CITIES[i].id, label: C.CITIES[i].name + ", " + C.CITIES[i].country });
+        return out;
+    }
+    readonly property var methodOptions: [
+        { value: "auto", label: "Auto (city preset)" },
+        { value: "isb", label: "ISB · Baltimore" },
+        { value: "isna", label: "ISNA (15° / 15°)" },
+        { value: "mwl", label: "Muslim World League (18/17)" },
+        { value: "egypt", label: "Egyptian Authority (19.5/17.5)" },
+        { value: "karachi", label: "Karachi (18/18)" },
+        { value: "ummalqura", label: "Umm al-Qura (90 min)" },
+        { value: "dubai", label: "Dubai (UAE)" },
+        { value: "diyanet", label: "Diyanet (Türkiye)" },
+        { value: "seasia", label: "JAKIM · Kemenag · MUIS" },
+        { value: "russia", label: "Russia (16/15)" }
+    ]
+
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
     property string detectedCityId: ""
     property string detectedZone: ""
@@ -240,8 +264,7 @@ Item {
         svc.cityEstimated = autoCity && timezoneReady;
         svc.timezoneMismatch = timezoneReady && !autoCity && detectedZone !== "" && city.tz !== detectedZone;
         svc.cityHint = !timezoneReady ? ""
-                     : (autoCity ? (timezoneMatched ? "Auto-detected · set your city in Settings"
-                                                    : "No preset for this timezone · set your city")
+                     : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
                                  : (svc.timezoneMismatch ? "Shown on your clock" : ""));
 
         // settings are a trust boundary: anything outside the valid range falls back
@@ -255,6 +278,7 @@ Item {
 
         var configuredMethod = s("method", "auto");
         var method = configuredMethod === "auto" ? city.method : configuredMethod;
+        svc.methodId = method;
         var asr = s("asr", "standard") === "hanafi" ? 2 : 1;
         var highLat = s("highLat", "none");
         svc.clock24 = !!s("clock24", false);
@@ -287,7 +311,8 @@ Item {
                 key: keys[k],
                 label: labels[k],
                 at: (prayerAt === undefined ? null : prayerAt),
-                time: PT.fmt(prayerAt, svc.clock24)
+                time: PT.fmt(prayerAt, svc.clock24),
+                timeShort: PT.fmt(prayerAt, svc.clock24, true)
             });
         }
         svc.rows = dayRows;

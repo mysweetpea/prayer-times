@@ -1,9 +1,9 @@
 {
   "id": "prayer-times",
   "name": "Prayer Times",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "Sweet Pea <sweetpea@mysweetpea.cc>",
-  "description": "Prayer times in the QS Bar: next prayer with a live countdown, a full-day panel with Umm al-Qura Hijri dates, Islamic holidays, a month table and Qibla. Offline, no dependencies.",
+  "description": "Prayer times in the QS Bar: next prayer with a live countdown, a full-day panel with Umm al-Qura Hijri dates, Islamic holidays, a month table and Qibla. Offline, no network. Ships a masjid preset for the Islamic Society of Baltimore (ISB) and in-panel settings for city, calculation method, Asr school and per-prayer offsets.",
   "license": "MIT",
   "official": false,
   "hosts": [
@@ -57,6 +57,10 @@
           {
             "value": "baltimore",
             "label": "Baltimore, US"
+          },
+          {
+            "value": "isb",
+            "label": "ISB · Baltimore (masjid)"
           },
           {
             "value": "new-york",
@@ -260,6 +264,10 @@
           {
             "value": "auto",
             "label": "Auto (from city)"
+          },
+          {
+            "value": "isb",
+            "label": "ISB · Baltimore (masjid)"
           },
           {
             "value": "mwl",

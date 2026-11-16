@@ -69,7 +69,12 @@ ok(akl.city === 'auckland' && akl.date === '2026-07-15' && /1448$/.test(akl.hijr
    'a UTC+12 winter date keeps its own date and Hijri day, got ' + akl.date + ' ' + akl.hijri);
 ok(/^6:0\d AM$/.test(akl.times.fajr) && /^12:2\d PM$/.test(akl.times.dhuhr),
    'Auckland midwinter times are right, got ' + akl.times.fajr + '/' + akl.times.dhuhr);
-ok(run(['--cities']).out.trim().split('\n').length === 45, '--cities lists every preset');
+// count follows the data — a hardcoded number breaks every time a preset lands
+var citiesOut = run(['--cities']).out.trim().split('\n');
+ok(citiesOut.length === require('../lib/cities.js').CITIES.length,
+   '--cities lists every preset, got ' + citiesOut.length);
+ok(citiesOut.some(function (line) { return /^isb\b/.test(line); }),
+   'the ISB masjid preset is listed');
 ok(/--high-lat/.test(run(['--help']).out), '--help documents the flags');
 
 console.log(messages.join('\n') || 'all checks passed');

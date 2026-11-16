@@ -9,13 +9,20 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
 ## What it does
 
 - Shows the next prayer and a live countdown in the bar.
-- Opens a panel with today's six prayer times, an animated progress ring carrying a
-  second-precision countdown, night times, and Qibla with a pointing arrow.
+- Opens a panel built like a timetable board: one band for the prayer you are
+  waiting on (name, clock time, second-precision countdown, progress across the
+  window), one rail with the whole day in six cells, then the tables.
 - Seven-day and whole-month tables, Umm al-Qura Hijri dates, and the next six
   Islamic holidays with day counts.
-- 45 preset cities and nine calculation methods (MWL, ISNA, Egyptian, Karachi,
-  Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
-  the convention that country actually uses.
+- Settings live in the panel itself (the sliders glyph in the header): city,
+  calculation method, Asr school, clock, Hijri shift and per-prayer minute
+  offsets. The host's own settings page in Ryoku Hub renders the same keys, but
+  nobody finds it from the bar.
+- 46 preset cities, including a masjid preset for the Islamic Society of
+  Baltimore (ISB) that reproduces their printed 2026 calendar within a minute,
+  and ten calculation methods (MWL, ISNA, Egyptian, Karachi, Umm al-Qura, Dubai,
+  Diyanet, Southeast Asia, Russia, ISB). Each preset defaults to the convention
+  that country actually uses.
 - Honest about its own limits: a timezone no preset covers says so instead of
   quietly showing another city's times, and a date with no twilight says that
   instead of printing six dashes.
@@ -43,6 +50,9 @@ reaches the angle, the declination has already moved.
 3. **The calendar.** Every one of the 1,896 months in the embedded Umm al-Qura
    table is walked and round-tripped, with 1420 AH onwards required to be 29 or 30
    days. The Islamic holidays are pinned to AlAdhan's Umm al-Qura conversions.
+4. **The masjid preset.** Six days from the Islamic Society of Baltimore's own
+   2026 prayer calendar, every value within one minute. The preset is ISNA 15/15
+   plus their precaution minutes (Fajr +1, Dhuhr +1, Asr +1, Maghrib +3, Isha +1).
 
 ## Install
 
@@ -81,19 +91,26 @@ times do not look like a bug.
 
 ## Panel segments
 
-Clicking the glyph opens a 380 px panel with four segments:
+Clicking the glyph opens a 380 px panel:
 
-- **TODAY** - ring countdown to the next prayer, the six times, Islamic midnight,
-  the last third of the night, Qibla bearing with a pointing arrow, and the next
-  holiday.
+- **TODAY** - the next-prayer band (name, time, countdown, progress), the day rail
+  with all six times, Islamic midnight, the last third of the night, Qibla
+  bearing, and the next holiday as a jump link.
 - **WEEK** - the next seven days, one row per day, holidays dotted.
-- **MONTH** - the whole month, today highlighted, holidays dotted, scrolling under
-  a pinned header with a visible position bar.
+- **MONTH** - the whole month, today highlighted and auto-scrolled into view,
+  holidays dotted, a visible position bar on the right.
 - **HOLIDAYS** - the next six Islamic holidays with Gregorian date, Hijri date and
   a day countdown. Holidays within 30 days are marked in gold.
+- **SETTINGS** - the sliders glyph in the header. Location and Calculation open a
+  scrollable list; Asr, clock and Hijri shift are segmented; the six prayer
+  offsets are steppers. Every change writes straight to the plugin's settings
+  store and the panel recomputes immediately.
 
-While the panel is open the clock ticks once a second so the ring counter runs;
+While the panel is open the clock ticks once a second so the countdown runs;
 collapsed, it wakes twice a minute.
+
+The city header shows an `AUTO` tag while the location comes from the system
+timezone — a zone is not a city, so that is a starting point, not an answer.
 
 ## Command line
 
