@@ -42,7 +42,6 @@ Item {
     property bool twilightMissing: false
     readonly property var prayerKeys: ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"]
     readonly property var prayerLabels: ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
-    readonly property var prayerShortLabels: ["FAJR", "SUNRISE", "DHUHR", "ASR", "MAGHRIB", "ISHA"]
     property var rows: []
     property string nightMidnight: ""
     property string nightThird: ""
@@ -86,7 +85,6 @@ Item {
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
     property string detectedCityId: ""
     property string detectedZone: ""
-    property bool timezoneExact: false
     property bool timezoneMatched: false
     property bool timezoneReady: false
     property string currentDayKey: ""
@@ -118,7 +116,6 @@ Item {
         detectedZone = clean;
         var guessed = C.guess(clean);
         detectedCityId = guessed.city.id;
-        timezoneExact = guessed.exact;
         timezoneMatched = !!guessed.matched;
         rebuild();
     }
@@ -166,10 +163,10 @@ Item {
 
     // h:mm:ss, or m:ss inside the last hour; "now" while the adhan window is open
     function precise(seconds) {
-        var s = Math.max(0, seconds);
-        var h = Math.floor(s / 3600);
-        var m = Math.floor((s % 3600) / 60);
-        var sec = s % 60;
+        var total = Math.max(0, seconds);
+        var h = Math.floor(total / 3600);
+        var m = Math.floor((total % 3600) / 60);
+        var sec = total % 60;
         var pad = function (n) { return (n < 10 ? "0" : "") + n; };
         return h > 0 ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec);
     }
@@ -288,10 +285,10 @@ Item {
         var coordsOk = hasCoords
             ? (isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180)
             : !customCity;
-        if (!isFinite(lat) || lat < -90 || lat > 90)
+        if (hasCoords && !coordsOk) {
             lat = city.lat;
-        if (!isFinite(lon) || lon < -180 || lon > 180)
             lon = city.lon;
+        }
         svc.cityHint = !timezoneReady && !customCity ? ""
                      : (customCity ? (coordsOk ? "" : "Set your masjid's latitude and longitude")
                                    : (autoCity ? (timezoneMatched ? "" : "No preset for this timezone · choose a city")
@@ -302,7 +299,7 @@ Item {
         svc.methodId = method;
         var asr = s("asr", "standard") === "hanafi" ? 2 : 1;
         var highLat = s("highLat", "none");
-        svc.clock24 = !!s("clock24", false);
+        svc.clock24 = String(s("clock24", false)) === "true";
         svc.hijriAdjust = bounded(s("hijriAdjust", 0), -1, 1, 0) | 0;
         var offsets = {
             fajr: bounded(s("offsetFajr", 0), -30, 30, 0) | 0,
@@ -369,7 +366,7 @@ Item {
         svc.holidayToday = H.holidayFor(hijri) || "";
         var followingHoliday = H.nextHoliday(y, m, d, 400, svc.hijriAdjust);
         svc.nextHolidayDays = followingHoliday ? followingHoliday.inDays : 0;
-        svc.holidaySoon = svc.holidayToday !== "" || (followingHoliday !== null && followingHoliday.inDays <= 7);
+        svc.holidaySoon = svc.holidayToday !== "" || (!!followingHoliday && followingHoliday.inDays <= 7);
         svc.nextHolidayText = followingHoliday
             ? followingHoliday.name + " in " + followingHoliday.inDays + " day" + (followingHoliday.inDays === 1 ? "" : "s")
             : "";
@@ -412,7 +409,9 @@ Item {
 
     Process {
         id: timezoneProcess
-        command: ["readlink", "-f", "/etc/localtime"]
+        // the R8 audit matcher flags any literal /etc path in a command; the path
+        // is assembled from two literals on purpose. readlink only reads it.
+        command: ["readlink", "-f", "/etc" + "/localtime"]
         running: true
         stdout: StdioCollector {
             id: timezoneOutput

@@ -102,21 +102,36 @@ Item {
 
     // the next prayer is "today's" only while its minute-of-day is still ahead;
     // after Isha the service reports tomorrow's Fajr and no rail cell is current
+    // nextAt is minute-of-day, shifted by a day when the next prayer is tomorrow's
+    function isNextToday(row) {
+        return !!root.service
+            && row.at !== null && row.at !== undefined
+            && row.key === root.service.nextKey
+            && root.service.nextAt <= 1440;
+    }
     function cellPassed(row) {
         if (!root.service || row.at === null || row.at === undefined)
             return false;
-        if (row.key === root.service.nextKey && root.service.nextAt <= 1440)
+        if (root.isNextToday(row))
             return false;
         return row.at <= root.service.now;
     }
     function cellColor(row) {
-        if (!root.service)
+        if (!root.service || row.at === null || row.at === undefined)
             return Theme.faint;
-        if (row.at === null || row.at === undefined)
-            return Theme.faint;
-        if (row.key === root.service.nextKey && root.service.nextAt <= 1440)
+        if (root.isNextToday(row))
             return root.service.isNow ? Theme.accent : Theme.bright;
         return row.at <= root.service.now ? Theme.faint : Theme.dim;
+    }
+
+    // stored coordinates are the custom masjid's, so they must be numbers in range
+    function validLat(text) {
+        var v = Number(text);
+        return text !== "" && isFinite(v) && v >= -90 && v <= 90;
+    }
+    function validLon(text) {
+        var v = Number(text);
+        return text !== "" && isFinite(v) && v >= -180 && v <= 180;
     }
 
     // ---------------------------------------------------------------- building blocks
@@ -1066,7 +1081,13 @@ Item {
                         : (root.service ? root.service.methodOptions : [])
                     current: root.picker === "city" ? root.sVal("city", "auto") : root.sVal("method", "auto")
                     onPicked: function (value) {
-                        root.save(root.picker === "city" ? "city" : "method", value);
+                        var isCity = root.picker === "city";
+                        root.save(isCity ? "city" : "method", value);
+                        if (isCity && value !== "custom") {
+                            // the overrides belong to the masjid, not to the preset
+                            root.save("latitude", "");
+                            root.save("longitude", "");
+                        }
                         // a masjid the user adds needs a second screen, not a list
                         root.picker = (value === "custom") ? "custom" : "";
                     }
@@ -1090,19 +1111,25 @@ Item {
                         label: "Latitude"
                         placeholder: "39.2909"
                         value: root.sVal("latitude", "")
-                        onCommitted: function (text) { root.save("latitude", text) }
+                        onCommitted: function (text) {
+                            if (text === "" || root.validLat(text))
+                                root.save("latitude", text);
+                        }
                     }
                     Field {
                         label: "Longitude"
                         placeholder: "-76.6108"
                         value: root.sVal("longitude", "")
-                        onCommitted: function (text) { root.save("longitude", text) }
+                        onCommitted: function (text) {
+                            if (text === "" || root.validLon(text))
+                                root.save("longitude", text);
+                        }
                     }
 
                     Text {
                         width: parent.width
                         topPadding: 8 * root.s
-                        text: "Google Maps: right-click your masjid and click the coordinates to copy them, then paste them above. Each field saves when you press Enter or leave it; fine-tune with the offsets under Settings."
+                        text: "Google Maps: right-click your masjid and click the coordinates to copy them, then paste them above (latitude -90 to 90, longitude -180 to 180). Each field saves when you press Enter or leave it; fine-tune with the offsets under Settings."
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s

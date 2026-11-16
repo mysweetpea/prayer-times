@@ -19,7 +19,7 @@ Item {
 
     function s(key, dflt) {
         var v = st[key];
-        return (v === undefined || v === "") ? dflt : v;
+        return (v === undefined || v === null || v === "") ? dflt : v;
     }
 
     function labelWidth() {
@@ -30,7 +30,7 @@ Item {
             used += timeText.implicitWidth + row.spacing;
         if (countdownText.visible)
             used += countdownText.implicitWidth + row.spacing;
-        return Math.min(label.implicitWidth, Math.max(12, widthBudget - used));
+        return Math.min(label.implicitWidth, Math.max(0, widthBudget - used));
     }
 
     implicitWidth: hasTimes ? row.implicitWidth : Math.max(1, unavailable.implicitWidth)
@@ -40,10 +40,11 @@ Item {
     Rectangle {
         id: hoverBg
         anchors.fill: parent
-        anchors.margins: -7
+        anchors.margins: -6
         radius: Theme.radius
         color: Theme.ghost
-        opacity: hover.hovered ? 0.7 : 0
+        // lit while this widget's panel is open, so the glyph shows its own state
+        opacity: (hover.hovered || (root.pluginApi && root.pluginApi.panelOpen)) ? 0.7 : 0
         Behavior on opacity { NumberAnimation { duration: 120 } }
     }
 
@@ -110,7 +111,7 @@ Item {
 
     HoverHandler {
         id: hover
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: (root.pluginApi && root.pluginApi.togglePanel) ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 
     TapHandler {
