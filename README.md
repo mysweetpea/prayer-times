@@ -118,6 +118,11 @@ Clicking the glyph opens a 380 px panel:
   straight to the plugin's settings store and the panel recomputes immediately.
   While a saved masjid is live, the method, Asr school and offsets shown are
   that masjid's own, and editing them edits the masjid.
+- **The panel writes nothing while it is open.** Every control (city, method,
+  Asr, clock, Hijri shift, offsets, the masjid form) is staged; Done commits it
+  and Match times saves the masjid and closes the panel. A settings write makes
+  the host re-derive the bar and tear down the slot the panel is bound to, so
+  writing from inside the panel is what used to make it vanish mid-setup.
 
 While the panel is open the clock ticks once a second so the countdown runs;
 collapsed, it wakes twice a minute.

@@ -60,6 +60,11 @@ Item {
     property real angleIsha: 0
     property int ishaInterval: 0
     property var activeMasjid: null
+    // the panel's own view state: a settings write can make the host drop the
+    // panel, and a reopened panel must come back where the user left it
+    property bool uiSettingsOpen: false
+    property string uiPicker: ""
+    property string uiTab: "today"
 
     // settings surface: what the panel's pickers list, and the resolved method
     property string methodId: "isna"        // effective, after "auto" resolves
@@ -188,6 +193,25 @@ Item {
             method: svc.methodId,
             observed: observed
         });
+    }
+
+    // Any settings write makes the host re-derive the bar, which tears down the
+    // slot this plugin lives in — an open panel then keeps its id but loses its
+    // service ("Prayer times unavailable"). So the panel never writes while it
+    // is open: it closes first, and these run against the live api afterwards.
+    function closePanelNow() {
+        if (pluginApi && pluginApi.closePanel)
+            pluginApi.closePanel();
+    }
+    function commitPending(map, entry) {
+        if (!pluginApi)
+            return;
+        if (entry && entry.id)
+            svc.putMasjid(entry);
+        for (var k in map) {
+            if (String(map[k]) !== String(s(k, "")))
+                pluginApi.saveSetting(k, map[k]);
+        }
     }
 
     function applyTimezone(tz) {
@@ -511,6 +535,10 @@ Item {
 
         updateClock(date);
     }
+
+    // TEMP probe
+    Timer { interval: 2000; running: true; repeat: false
+            onTriggered: if (pluginApi && pluginApi.openPanel) pluginApi.openPanel() }
 
     onStChanged: rebuild()
     Component.onCompleted: rebuild()

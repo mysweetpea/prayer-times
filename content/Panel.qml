@@ -23,6 +23,13 @@ Item {
     // the five times the user reads off their masjid's timetable, held until
     // they press Match so a half-typed row never writes anything
     property var calTimes: ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" })
+    // typed, not yet written: blurring a field must not cost a settings write,
+    // because every write makes the host re-derive the bar and drop the panel
+    property string formName: ""
+    property string formLat: ""
+    property string formLon: ""
+    property var pending: ({})        // settings staged, not yet written
+    property var pendingMasjid: null  // the active masjid's staged copy
     property string calMsg: ""
     property bool calGood: false
     // the host can hand the panel an api whose service is still reloading (any
@@ -69,6 +76,45 @@ Item {
     // the service can finish loading after the host has already opened the panel
     onServiceChanged: if (service) service.panelOpen = root.active
     Component.onDestruction: if (service) service.panelOpen = false
+    Component.onCompleted: {
+        if (!root.service)
+            return;
+        root.settingsOpen = root.service.uiSettingsOpen;
+        root.picker = root.service.uiPicker;
+        if (root.service.uiTab !== "")
+            root.tab = root.service.uiTab;
+        if (root.picker === "custom")
+            root.loadForm();
+    }
+
+    // Nothing is written while this panel is open. A settings write makes the
+    // host re-derive the bar and tear down the slot the panel is bound to, which
+    // is what made the panel vanish mid-setup. Everything is staged here and
+    // written after the panel has closed.
+    function val(key, dflt) {
+        return (root.pending[key] !== undefined) ? root.pending[key] : root.sVal(key, dflt);
+    }
+    function stage(key, value) {
+        var p = {};
+        for (var k in root.pending) p[k] = root.pending[k];
+        p[key] = value;
+        root.pending = p;
+    }
+    // the panel's view survives a reopen
+    function syncUi() {
+        if (!root.service)
+            return;
+        root.service.uiSettingsOpen = root.settingsOpen;
+        root.service.uiPicker = root.picker;
+        root.service.uiTab = root.tab;
+    }
+    onSettingsOpenChanged: root.syncUi()
+    onPickerChanged: {
+        root.syncUi();
+        if (root.picker === "custom")
+            root.loadForm();
+    }
+    onTabChanged: root.syncUi()
 
     implicitWidth: root.widthBudget
     // NOTE: never read `unavailable` here — it is declared at the end of the file,
@@ -81,10 +127,7 @@ Item {
         var v = st[key];
         return (v === undefined || v === "" || v === null) ? dflt : v;
     }
-    function save(key, value) {
-        if (root.pluginApi)
-            root.pluginApi.saveSetting(key, value);
-    }
+    // every control goes through stage(); commitPending() does the writing
     function clone(o) {
         return JSON.parse(JSON.stringify(o));
     }
@@ -101,17 +144,18 @@ Item {
     // the steppers edit whichever layer is live: a saved masjid's own
     // corrections, or the flat settings for everyone else
     function offsetValue(key) {
-        var m = root.activeMasjid();
+        var pendingEntry = root.pendingMasjid;
+        var m = pendingEntry || root.activeMasjid();
         if (m && m.offsets && m.offsets[key] !== undefined && m.offsets[key] !== null)
             return Number(m.offsets[key]);
         if (m)
             return 0;
-        return Number(root.sVal(root.offsetSetting(key), 0));
+        return Number(root.val(root.offsetSetting(key), 0));
     }
     // the ±30 range matches the service's bounded(); keep the two in step
     function bumpOffset(key, delta) {
         var v = Math.max(-30, Math.min(30, root.offsetValue(key) + delta));
-        var m = root.activeMasjid();
+        var m = root.pendingMasjid || root.activeMasjid();
         if (m) {
             var copy = root.clone(m);
             var offs = {};
@@ -123,35 +167,37 @@ Item {
             offs.isha = Number(m.offsets && m.offsets.isha) || 0;
             offs[key] = v;
             copy.offsets = offs;
-            root.service.updateMasjid(copy);
+            root.pendingMasjid = copy;
             return;
         }
-        root.save(root.offsetSetting(key), v);
+        root.stage(root.offsetSetting(key), v);
     }
-    function placeValue() {
+    // the form opens on whatever is live and then edits only its own copy
+    function loadForm() {
         var m = root.activeMasjid();
-        return m ? String(m.name || "") : String(root.sVal("placeName", ""));
+        root.formName = m ? String(m.name || "") : String(root.val("placeName", ""));
+        root.formLat = m ? root.coordText(m.lat) : String(root.val("latitude", ""));
+        root.formLon = m ? root.coordText(m.lon) : String(root.val("longitude", ""));
     }
-    function latValue() {
+    // written by Done (or by Match times), never on blur
+    function commitForm() {
+        var name = String(root.formName).trim();
+        var lat = String(root.formLat).trim();
+        var lon = String(root.formLon).trim();
         var m = root.activeMasjid();
-        return m ? root.coordText(m.lat) : String(root.sVal("latitude", ""));
-    }
-    function lonValue() {
-        var m = root.activeMasjid();
-        return m ? root.coordText(m.lon) : String(root.sVal("longitude", ""));
-    }
-    function saveField(key, text) {
-        var m = root.activeMasjid();
-        if (!m) {
-            // the flat settings keep their own names
-            root.save(key === "name" ? "placeName"
-                    : key === "lat" ? "latitude"
-                    : key === "lon" ? "longitude" : key, text);
+        if (m) {
+            if (String(m.name || "") === name && root.coordText(m.lat) === lat && root.coordText(m.lon) === lon)
+                return;
+            var copy = root.clone(m);
+            copy.name = name === "" ? "My masjid" : name;
+            copy.lat = lat;
+            copy.lon = lon;
+            root.pendingMasjid = copy;
             return;
         }
-        var copy = root.clone(m);
-        copy[key] = text;
-        root.service.updateMasjid(copy);
+        root.stage("placeName", name);
+        root.stage("latitude", lat);
+        root.stage("longitude", lon);
     }
     function calSet(key, text) {
         var c = {};
@@ -164,8 +210,8 @@ Item {
         var svc = root.service;
         if (!svc)
             return;
-        var latText = root.latValue();
-        var lonText = root.lonValue();
+        var latText = String(root.formLat).trim();
+        var lonText = String(root.formLon).trim();
         root.calGood = false;
         if (!root.validLat(latText) || !root.validLon(lonText)) {
             root.calMsg = "Set the masjid's latitude and longitude first.";
@@ -195,12 +241,16 @@ Item {
                 : "Could not match these times to this location.";
             return;
         }
-        var name = String(root.placeValue()).trim() || "My masjid";
+        var name = String(root.formName).trim() || "My masjid";
         var editing = root.activeMasjid();
         var id = (editing && editing.id) ? String(editing.id)
                                         : name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
         if (id === "")
             id = "masjid-" + new Date().getTime();
+        // a write tears down the bar slot this panel is bound to: close first
+        root.settingsOpen = false;
+        root.picker = "";
+        svc.closePanelNow();
         var saved = svc.putMasjid({
             id: id, name: name, lat: latText, lon: lonText,
             method: fit.method,
@@ -213,10 +263,8 @@ Item {
                 asr: fit.offsets.asr, maghrib: fit.offsets.maghrib, isha: fit.offsets.isha
             }
         });
-        if (!saved) {
-            root.calMsg = "Could not save the masjid — reopen settings and try again.";
+        if (!saved)
             return;
-        }
         root.calGood = true;
         root.calMsg = fit.model === "angles"
             ? "Matched your masjid's own angles (Fajr " + fit.fajrAngle + "°, Isha " + fit.ishaAngle + "°)."
@@ -234,8 +282,20 @@ Item {
         root.picker = "";
     }
     function closeSettings() {
+        if (root.picker === "custom")
+            root.commitForm();
+        var svc = root.service;
+        var staged = root.pending;
+        var entry = root.pendingMasjid;
+        root.pending = ({});
+        root.pendingMasjid = null;
         root.settingsOpen = false;
         root.picker = "";
+        if (!svc)
+            return;
+        // close first: a write tears down the bar slot this panel is bound to
+        svc.closePanelNow();
+        svc.commitPending(staged, entry);
     }
     function labelOf(options, value) {
         for (var i = 0; i < options.length; ++i)
@@ -244,14 +304,24 @@ Item {
         return value;
     }
     function cityValue() {
-        var id = root.sVal("city", "auto");
+        var id = root.val("city", "auto");
         if (id === "custom" || String(id).indexOf("masjid:") === 0)
             return root.service ? root.service.cityName : "Custom masjid";
         return root.labelOf(root.service ? root.service.cityOptions : [], id);
     }
     function liveMethod() {
         var m = root.activeMasjid();
-        return m ? String(m.method || "isna") : String(root.sVal("method", "auto"));
+        return m ? String(m.method || "isna") : String(root.val("method", "auto"));
+    }
+    function stageAsr(value) {
+        var m = root.pendingMasjid || root.activeMasjid();
+        if (m) {
+            var copy = root.clone(m);
+            copy.asr = value;
+            root.pendingMasjid = copy;
+            return;
+        }
+        root.stage("asr", value);
     }
     function methodValue() {
         return root.labelOf(root.service ? root.service.methodOptions : [], root.liveMethod());
@@ -259,23 +329,23 @@ Item {
     // switching the method must also drop the angles a calibration solved, or
     // the new method appears to do nothing
     function saveMethod(value) {
-        var m = root.activeMasjid();
+        var m = root.pendingMasjid || root.activeMasjid();
         if (m) {
             var copy = root.clone(m);
             copy.method = value;
             copy.fajrAngle = 0;
             copy.ishaAngle = 0;
             copy.ishaInterval = 0;
-            root.service.updateMasjid(copy);
+            root.pendingMasjid = copy;
             return;
         }
-        root.save("method", value);
-        root.save("fajrAngle", 0);
-        root.save("ishaAngle", 0);
+        root.stage("method", value);
+        root.stage("fajrAngle", 0);
+        root.stage("ishaAngle", 0);
     }
     function asrValue() {
         var m = root.activeMasjid();
-        return m ? String(m.asr || "standard") : String(root.sVal("asr", "standard"));
+        return m ? String(m.asr || "standard") : String(root.val("asr", "standard"));
     }
 
     // the next prayer is "today's" only while its minute-of-day is still ahead;
@@ -1379,7 +1449,7 @@ Item {
                     options: root.picker === "city"
                         ? (root.service ? root.service.masjidOptions.concat(root.service.cityOptions) : [])
                         : (root.service ? root.service.methodOptions : [])
-                    current: root.picker === "city" ? root.sVal("city", "auto") : root.liveMethod()
+                    current: root.picker === "city" ? root.val("city", "auto") : root.liveMethod()
                     onPicked: function (value) {
                         var isCity = root.picker === "city";
                         if (!isCity) {
@@ -1389,12 +1459,12 @@ Item {
                             root.picker = "";
                             return;
                         }
-                        root.save("city", value);
+                        root.stage("city", value);
                         if (value !== "custom") {
                             // the overrides and the name belong to the masjid
-                            root.save("latitude", "");
-                            root.save("longitude", "");
-                            root.save("placeName", "");
+                            root.stage("latitude", "");
+                            root.stage("longitude", "");
+                            root.stage("placeName", "");
                         }
                         // a masjid the user adds needs a second screen, not a list
                         root.picker = (value === "custom") ? "custom" : "";
@@ -1412,32 +1482,32 @@ Item {
                         label: "Name"
                         placeholder: "Masjid an-Nur"
                         grabFocus: true
-                        value: root.placeValue()
-                        onCommitted: function (text) { root.saveField("name", text) }
+                        value: root.formName
+                        onCommitted: function (text) { root.formName = text }
                     }
                     Field {
                         label: "Latitude"
                         placeholder: "39.2909"
-                        value: root.latValue()
+                        value: root.formLat
                         onCommitted: function (text) {
                             if (text === "" || root.validLat(text))
-                                root.saveField("lat", text);
+                                root.formLat = text;
                         }
                     }
                     Field {
                         label: "Longitude"
                         placeholder: "-76.6108"
-                        value: root.lonValue()
+                        value: root.formLon
                         onCommitted: function (text) {
                             if (text === "" || root.validLon(text))
-                                root.saveField("lon", text);
+                                root.formLon = text;
                         }
                     }
 
                     Text {
                         width: parent.width
                         topPadding: 8 * root.s
-                        text: "Google Maps: right-click your masjid and click the coordinates to copy them, then paste them above (latitude -90 to 90, longitude -180 to 180). Each field saves when you press Enter or leave it; fine-tune with the offsets under Settings."
+                        text: "Google Maps: right-click your masjid and click the coordinates to copy them, then paste them above (latitude -90 to 90, longitude -180 to 180). Nothing is saved until you press Match times or Done."
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
@@ -1457,7 +1527,7 @@ Item {
                     Text {
                         width: parent.width
                         topPadding: 2 * root.s
-                        text: "Type today's five times from the masjid's own timetable. The widget solves what reproduces them on every date, daylight saving included."
+                        text: "Type today's five times from the masjid's own timetable, then press Match times. The widget solves what reproduces them on every date, daylight saving included."
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
@@ -1528,6 +1598,7 @@ Item {
                                     var m = root.activeMasjid();
                                     if (!m)
                                         return;
+                                    root.service.closePanelNow();
                                     root.service.dropMasjid(m.id);
                                     root.calMsg = "";
                                     root.calGood = false;
@@ -1560,7 +1631,7 @@ Item {
                         value: root.cityValue()
                         // the live masjid (or a custom one) reopens its form; a
                         // preset opens the list
-                        onTapped: root.picker = (root.activeMasjid() || root.sVal("city", "auto") === "custom")
+                        onTapped: root.picker = (root.activeMasjid() || root.val("city", "auto") === "custom")
                                   ? "custom" : "city"
                     }
                     SettingRow {
@@ -1588,7 +1659,7 @@ Item {
                             options: [{ value: "standard", label: "Standard" },
                                       { value: "hanafi", label: "Hanafi" }]
                             current: root.asrValue()
-                            onPicked: function (value) { root.saveField("asr", value) }
+                            onPicked: function (value) { root.stageAsr(value) }
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
@@ -1611,8 +1682,8 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             options: [{ value: "12", label: "12h" },
                                       { value: "24", label: "24h" }]
-                            current: root.sVal("clock24", false) ? "24" : "12"
-                            onPicked: function (value) { root.save("clock24", value === "24") }
+                            current: root.val("clock24", false) ? "24" : "12"
+                            onPicked: function (value) { root.stage("clock24", value === "24") }
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
@@ -1636,8 +1707,8 @@ Item {
                             options: [{ value: "-1", label: "−1" },
                                       { value: "0", label: "0" },
                                       { value: "1", label: "+1" }]
-                            current: String(root.sVal("hijriAdjust", 0))
-                            onPicked: function (value) { root.save("hijriAdjust", Number(value)) }
+                            current: String(root.val("hijriAdjust", 0))
+                            onPicked: function (value) { root.stage("hijriAdjust", Number(value)) }
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
