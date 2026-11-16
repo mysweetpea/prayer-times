@@ -14,12 +14,17 @@ Item {
 
     readonly property var service: (pluginApi && pluginApi.mainInstance) ? pluginApi.mainInstance : null
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
-    readonly property bool hasTimes: service !== null && service.today && service.rows && service.rows.length > 0
-    readonly property string displayMode: s("display", "full")
+    readonly property bool hasTimes: service !== null && !!service.rows && service.rows.length > 0
+    readonly property string displayMode: root.normalizedDisplay()
 
     function s(key, dflt) {
         var v = st[key];
         return (v === undefined || v === null || v === "") ? dflt : v;
+    }
+    // a typo or an old value must not silently drop the countdown
+    function normalizedDisplay() {
+        var d = root.s("display", "full");
+        return (d === "name" || d === "time") ? d : "full";
     }
 
     function labelWidth() {

@@ -579,6 +579,20 @@ Item {
             }
         }
 
+        // the calculation ran and produced nothing (a polar day with no rule, a
+        // place whose sun never rises): say so instead of an empty board
+        Text {
+            id: noTimes
+            width: parent.width
+            height: visible ? implicitHeight : 0
+            visible: root.service !== null && root.service.currentDayKey !== ""
+                     && !root.ready && !root.settingsOpen
+            text: "No prayer times for this location."
+            color: Theme.gold
+            font.family: Theme.font
+            font.pixelSize: 10 * root.s
+        }
+
         // honest about the city: no preset for this zone, or a city whose clock
         // is not yours (gold is the only colour the panel raises)
         Text {
@@ -800,7 +814,9 @@ Item {
                 Repeater {
                     model: root.service ? root.service.weekRows : []
                     delegate: Item {
+                        id: weekRow
                         required property var modelData
+                        readonly property bool isToday: modelData.today
                         width: weekSection.width
                         height: root.m.rowH
                         Rectangle {
@@ -838,7 +854,7 @@ Item {
                                 width: (weekSection.width - root.m.dayCol) / 6
                                 y: (root.m.rowH - height) / 2
                                 text: modelData
-                                color: modelData.today ? Theme.bright : Theme.dim
+                                color: weekRow.isToday ? Theme.bright : Theme.dim
                                 font.family: Theme.mono
                                 font.pixelSize: 9.5 * root.s
                                 horizontalAlignment: Text.AlignRight
@@ -894,6 +910,7 @@ Item {
                     contentY = Math.max(0, Math.min(maxY, (root.todayIndex - 6) * root.m.rowH));
                 }
                 onVisibleChanged: if (visible) Qt.callLater(centre)
+                onContentHeightChanged: if (visible) Qt.callLater(centre)
                 Component.onCompleted: Qt.callLater(centre)
 
                 Column {
@@ -903,8 +920,10 @@ Item {
                     Repeater {
                         model: root.service ? root.service.monthRows : []
                         delegate: Item {
+                            id: monthRow
                             required property var modelData
                             required property int index
+                            readonly property bool isToday: modelData.today
                             width: monthCol.width
                             height: root.m.rowH
                             Rectangle {
@@ -941,7 +960,7 @@ Item {
                                     width: (monthSection.width - root.m.dayCol) / 6
                                     y: (root.m.rowH - height) / 2
                                     text: modelData
-                                    color: modelData.today ? Theme.bright : Theme.dim
+                                    color: monthRow.isToday ? Theme.bright : Theme.dim
                                     font.family: Theme.mono
                                     font.pixelSize: 9.5 * root.s
                                     horizontalAlignment: Text.AlignRight
@@ -1084,9 +1103,10 @@ Item {
                         var isCity = root.picker === "city";
                         root.save(isCity ? "city" : "method", value);
                         if (isCity && value !== "custom") {
-                            // the overrides belong to the masjid, not to the preset
+                            // the overrides and the name belong to the masjid
                             root.save("latitude", "");
                             root.save("longitude", "");
+                            root.save("placeName", "");
                         }
                         // a masjid the user adds needs a second screen, not a list
                         root.picker = (value === "custom") ? "custom" : "";
