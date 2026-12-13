@@ -100,6 +100,12 @@ Item {
         { value: "seasia", label: "JAKIM · Kemenag · MUIS" },
         { value: "russia", label: "Russia (16/15)" }
     ]
+    readonly property var highLatOptions: [
+        { value: "none", label: "None" },
+        { value: "angle", label: "Angle based" },
+        { value: "middle", label: "Middle of the night" },
+        { value: "seventh", label: "One seventh of the night" }
+    ]
 
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
     property string detectedCityId: ""
@@ -113,6 +119,17 @@ Item {
     function bounded(v, lo, hi, dflt) {
         var n = Number(v);
         return (isFinite(n) && n >= lo && n <= hi) ? n : dflt;
+    }
+
+    // a toggle may arrive as a boolean, the string "true", or 1
+    function flagOn(v) {
+        return v === true || v === 1 || v === "1" || v === "true";
+    }
+
+    function coordOf(raw, axis) {
+        if (raw === undefined || raw === null || raw === "")
+            return null;
+        return PT.parseCoord(raw, axis);
     }
 
     function s(key, dflt) {
@@ -184,13 +201,14 @@ Item {
             svc.pluginApi.saveSetting("city", "custom");
     }
     // the calibration: solve this masjid's own table on today's date
-    function fitFrom(lat, lon, observed) {
+    function fitFrom(lat, lon, observed, method) {
+        var chosen = (method && method !== "auto") ? method : svc.methodId;
         var d = new Date();
         return PT.fit({
             year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
             lat: lat, lon: lon,
             tzHours: svc.tzHoursFor(d),
-            method: svc.methodId,
+            method: chosen,
             observed: observed
         });
     }
@@ -403,16 +421,20 @@ Item {
 
         // settings are a trust boundary: anything outside the valid range falls back
         // to the preset instead of feeding nonsense into the solar math
-        var latRaw = s("latitude", "");
-        var lonRaw = s("longitude", "");
-        var hasCoords = masjid ? true : (latRaw !== "" && lonRaw !== "");
-        var lat = masjid ? Number(masjid.lat) : (hasCoords ? Number(latRaw) : city.lat);
-        var lon = masjid ? Number(masjid.lon) : (hasCoords ? Number(lonRaw) : city.lon);
-        // a preset city carries its own coordinates; a custom masjid must be given them
-        var coordsOk = hasCoords
-            ? (isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lon) && lon >= -180 && lon <= 180)
-            : !customCity;
-        if (hasCoords && !coordsOk) {
+        var latRaw = masjid ? masjid.lat : s("latitude", "");
+        var lonRaw = masjid ? masjid.lon : s("longitude", "");
+        var latNum = svc.coordOf(latRaw, "lat");
+        var lonNum = svc.coordOf(lonRaw, "lon");
+        var hasCoords = masjid ? true : (String(s("latitude", "")) !== "" && String(s("longitude", "")) !== "");
+        // a preset city carries its own coordinates; a custom masjid must be given them.
+        // one filled field is not a place — both have to parse, or neither is used.
+        var coordsOk = hasCoords ? (latNum !== null && lonNum !== null) : !customCity;
+        var lat = city.lat;
+        var lon = city.lon;
+        if (coordsOk && hasCoords) {
+            lat = latNum;
+            lon = lonNum;
+        } else if (hasCoords) {
             lat = fallbackCity.lat;
             lon = fallbackCity.lon;
         }
@@ -431,7 +453,7 @@ Item {
         svc.angleIsha = masjid ? bounded(masjid.ishaAngle, 5, 25, 0) : bounded(s("ishaAngle", 0), 5, 25, 0);
         svc.ishaInterval = masjid ? bounded(masjid.ishaInterval, 1, 180, 0) : 0;
         var highLat = s("highLat", "none");
-        svc.clock24 = String(s("clock24", false)) === "true";
+        svc.clock24 = svc.flagOn(s("clock24", false));
         svc.hijriAdjust = bounded(s("hijriAdjust", 0), -1, 1, 0) | 0;
         var mo = (masjid && masjid.offsets) ? masjid.offsets : {};
         var offsets = masjid ? {

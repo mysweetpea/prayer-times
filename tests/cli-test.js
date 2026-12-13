@@ -76,6 +76,19 @@ ok(citiesOut.length === require('../lib/cities.js').CITIES.length,
 
 ok(/--high-lat/.test(run(['--help']).out), '--help documents the flags');
 
+// coordinates are checked, and a maps-style pair reproduces the preset city
+var mecca = JSON.parse(run(['--json', '--city', 'mecca', '--date', '2026-11-08', '--method', 'ummalqura']).out);
+var custom = JSON.parse(run(['--json', '--lat', '21.4208 N', '--lon', '39.8269 E', '--tz-hours', '3',
+    '--date', '2026-11-08', '--method', 'ummalqura']).out);
+ok(custom.city === 'custom' && custom.latitude === 21.4208 && custom.longitude === 39.8269,
+   'custom coordinates are echoed after parsing');
+ok(custom.times.fajr === mecca.times.fajr && custom.times.isha === mecca.times.isha,
+   'Mecca coordinates match the Mecca preset, got ' + custom.times.fajr + ' / ' + custom.times.isha);
+ok(run(['--lat', '99', '--lon', '0']).code === 1, 'latitude 99 is rejected');
+ok(run(['--lat', '21.4']).code === 1, 'latitude without longitude is rejected');
+ok(run(['--lon', '181', '--lat', '0']).code === 1, 'longitude 181 is rejected');
+ok(run(['--tz-hours', '20', '--lat', '0', '--lon', '0']).code === 1, 'an impossible offset is rejected');
+
 console.log(messages.join('\n') || 'all checks passed');
 console.log((pass + fail) + ' checks, ' + pass + ' pass, ' + fail + ' fail');
 process.exit(fail === 0 ? 0 : 1);

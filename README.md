@@ -14,18 +14,21 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
   window), one rail with the whole day in six cells, then the tables.
 - Seven-day and whole-month tables, Umm al-Qura Hijri dates, and the next six
   Islamic holidays with day counts.
-- Settings live in the panel itself (the sliders glyph in the header): city,
-  calculation method, Asr school, clock, Hijri shift and per-prayer minute
-  offsets. The host's own settings page in Ryoku Hub renders the same keys, but
-  nobody finds it from the bar.
+- Settings live in the panel itself (the sliders glyph in the header): a
+  searchable city list, calculation method, Asr school, high-latitude rule,
+  clock, Hijri shift and per-prayer minute offsets. The host's own settings
+  page in Ryoku Hub renders the same keys, but nobody finds it from the bar.
 - 45 preset cities and ten calculation methods (MWL, ISNA, Egyptian, Karachi,
   Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
   the convention that country actually uses.
 - **Any local masjid, matched from its own timetable.** Settings → Location →
-  "New masjid…" takes a name, a latitude/longitude and today's five times; the
-  widget solves the two twilight angles and the minute corrections that
+  "New masjid…" takes a name, a place and today's five times. Coordinates can
+  be `39.29`, `39.29 N` or a maps paste (`39.29, -76.61`) into either field.
+  Afternoon times can be typed the way a timetable prints them (`1:08`, `5:05`,
+  `8:37`) and the panel shows the clock it will actually use before you save.
+  The widget solves the two twilight angles and the minute corrections that
   reproduce that table, saves the masjid, and uses it from then on. Several
-  masjids can be saved and switched between from the same list.
+  masjids can be saved and switched between from the same searchable list.
 - **Daylight saving is not a setting.** The solve is geometry plus whole
   minutes of precaution, and each date is computed on its own offset, so the
   same saved masjid is correct in January and in July — a fall-back morning
@@ -92,8 +95,9 @@ ryoku plugin add <git-url> --bar --yes
 
 Above roughly 48 degrees of latitude the sun sometimes never reaches 18 degrees
 below the horizon. On `none` those times are simply absent and the panel says so;
-pick `angle` (the usual choice) or one of the night-fraction rules to fill them.
-The rules only fill what the angle could not reach — they never invent a sunset.
+pick `angle` (the usual choice) or one of the night-fraction rules under
+Settings → High latitude. The rules only fill what the angle could not reach —
+they never invent a sunset.
 
 A preset city in another timezone is rendered on your own clock, with the
 countdown still correct; the panel says "Shown on your clock" so the converted
@@ -111,13 +115,14 @@ Clicking the glyph opens a 380 px panel:
   holidays dotted, a visible position bar on the right.
 - **HOLIDAYS** - the next six Islamic holidays with Gregorian date, Hijri date and
   a day countdown. Holidays within 30 days are marked in gold.
-- **SETTINGS** - the sliders glyph in the header. Location lists saved masjids
-  first, then "New masjid…" (name, coordinates, and the five-time matcher) and
-  the preset cities; Calculation opens a scrollable list; Asr, clock and Hijri
-  shift are segmented; the six prayer offsets are steppers. Every change writes
-  straight to the plugin's settings store and the panel recomputes immediately.
-  While a saved masjid is live, the method, Asr school and offsets shown are
-  that masjid's own, and editing them edits the masjid.
+- **SETTINGS** - the sliders glyph in the header. Location opens a searchable
+  list: saved masjids, "New masjid…", and the preset cities. The masjid that is
+  already selected can be edited from that same list. Calculation and the
+  high-latitude rule open scrollable lists; Asr, clock and Hijri shift are
+  segmented; the six prayer offsets are steppers. While a saved masjid is live,
+  the method, Asr school and offsets shown are that masjid's own, and editing
+  them edits the masjid. The Asr and method controls keep the value you just
+  picked, including before Done.
 - **The panel writes nothing while it is open.** Every control (city, method,
   Asr, clock, Hijri shift, offsets, the masjid form) is staged; Done commits it
   and Match times saves the masjid and closes the panel. A settings write makes
@@ -132,8 +137,11 @@ timezone — a zone is not a city, so that is a starting point, not an answer.
 
 ## Matching a masjid's own timetable
 
-Mosques publish a table, not an angle. Type today's five times once and the
-fit does the rest:
+Mosques publish a table, not an angle. Type today's five times once — `5:35`,
+`5:35 PM`, `17:35` and `5:35 p.m.` are the same clock, and an afternoon column
+printed as `1:08` is read as 1:08 PM when that is what keeps the day in order.
+An explicit AM or PM is never rewritten. The line under the row shows the five
+clocks that will be saved. Then the fit does the rest:
 
 1. The method you selected (ISNA by default) is tried first, with whole minutes
    of precaution added — that is how most masjids publish, and it holds in
@@ -160,10 +168,16 @@ replaces the saved masjid with the same name.
 ```sh
 bin/prayer-times --text --city london --24     # Fajr 05:11 ... Isha 18:10
 bin/prayer-times --json --city jakarta         # JSON, city convention applied
+bin/prayer-times --json --lat "21.4208 N" --lon "39.8269 E" --tz-hours 3
 bin/prayer-times --waybar                      # waybar module JSON
 bin/prayer-times --cities                      # every preset id
 bin/prayer-times --method seasia --high-lat angle
 ```
+
+`--lat` and `--lon` are checked before any time is printed. A value outside
+-90..90 or -180..180 is refused, and one without the other is refused. `39.29 N`
+and `76.61 W` are accepted. `--tz-hours` is the clock offset for a place that
+is not a preset city; without it, the machine's own zone is used.
 
 `--city` works on that city's own clock (`--date` defaults to today there), so a
 preset in another country prints that country's times. See `contrib/waybar/` for
@@ -178,7 +192,7 @@ The plugin runs inside the shell process with your own privileges. What it can a
 - **No shell.** The only external command is `readlink -f /etc/localtime`, run once as an argv array (never through a shell) to guess the city.
 - **No dynamic code.** No `eval`, no `new Function`, no QML created from strings.
 - **Plain text only.** Nothing is rendered as rich text or HTML, so a setting value cannot inject markup.
-- **Settings are range-checked.** Latitude, longitude, per-prayer offsets and the Hijri shift outside their valid ranges fall back to defaults instead of feeding nonsense into the maths.
+- **Settings are range-checked.** Latitude, longitude, timezone offset, the calendar date, per-prayer offsets and the Hijri shift outside their valid ranges are rejected instead of feeding nonsense into the maths.
 - **No dependencies.** Zero npm packages, so there is no supply chain to compromise.
 
 CI pins both GitHub Actions to commit SHAs, runs with `contents: read`, and fails the build if a network, shell or `eval` call ever appears in the shipped code.

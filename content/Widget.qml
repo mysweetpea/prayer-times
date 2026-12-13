@@ -14,7 +14,7 @@ Item {
 
     readonly property var service: (pluginApi && pluginApi.mainInstance) ? pluginApi.mainInstance : null
     readonly property var st: (pluginApi && pluginApi.pluginSettings) ? pluginApi.pluginSettings : ({})
-    readonly property bool hasTimes: service !== null && !!service.rows && service.rows.length > 0
+    readonly property bool hasTimes: service !== null && service.hasTimes
     readonly property string displayMode: root.normalizedDisplay()
 
     function s(key, dflt) {
@@ -87,7 +87,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.displayMode !== "name"
             text: root.service && root.service.nextTimeText ? root.service.nextTimeText : "—"
-            color: Theme.bright
+            color: root.service && root.service.isNow ? Theme.accent : Theme.bright
             font.family: Theme.mono
             font.pixelSize: 12
             font.weight: Font.DemiBold

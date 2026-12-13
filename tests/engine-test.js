@@ -463,12 +463,79 @@ ok(PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon, tz
 
 // parseTime: what a user actually types
 [["5:35", 335], ["5:35am", 335], ["5:35 PM", 1055], ["17:35", 1055], ["12:05", 725],   // bare 12:xx is noon, as every masjid table prints it
- ["12:05 pm", 725], ["535p", 1055], ["06:07", 367], ["4:10a", 250]].forEach(function (c) {
+ ["12:05 pm", 725], ["535p", 1055], ["06:07", 367], ["4:10a", 250],
+ ["5:35:00", 335], ["5:35 p.m.", 1055], ["  5:35 pm  ", 1055]].forEach(function (c) {
     ok(PT.parseTime(c[0]) === c[1], "parseTime('" + c[0] + "') = " + PT.parseTime(c[0]) + ", want " + c[1]);
 });
 ["", "25:00", "13:00 pm", "noon", null].forEach(function (badText) {
     ok(PT.parseTime(badText) === null, "parseTime(" + JSON.stringify(badText) + ") is null");
 });
+ok(PT.parseClock("5:35 PM").explicit === true && PT.parseClock("5:35").explicit === false,
+   "only a written AM/PM is explicit");
+
+// a summer timetable printed without PM, the way a masjid sheet actually looks
+var summerSheet = { fajr: "4:05", dhuhr: "1:08", asr: "5:05", maghrib: "8:37", isha: "10:10" };
+var summerRead = PT.readTimetable(summerSheet);
+ok(summerRead.ok && summerRead.observed.dhuhr === 13 * 60 + 8 && summerRead.observed.isha === 22 * 60 + 10,
+   "afternoon columns without PM are read as afternoon");
+ok(PT.readTimetable({ fajr: "5:35 PM", dhuhr: "12:15", asr: "3:45", maghrib: "5:10", isha: "6:30" }).reason === "order",
+   "an explicit PM on Fajr is not silently rewritten");
+var summerFit = PT.fit({ year: 2026, month: 6, day: 15, lat: MASJID.lat, lon: MASJID.lon,
+                         tzHours: -4, method: "isna", observed: summerSheet });
+ok(summerFit && summerFit.ok, "a PM-less summer sheet still fits");
+
+// coordinates: decimal, hemisphere, DMS, and a maps paste
+ok(PT.parseCoord("39.2909", "lat") === 39.2909, "plain latitude");
+ok(PT.parseCoord("39.2909 N", "lat") === 39.2909, "north latitude");
+ok(PT.parseCoord("76.6108 W", "lon") === -76.6108, "west longitude");
+ok(PT.parseCoord("39.29 E", "lat") === null, "an east/west mark is not a latitude");
+ok(PT.parseCoord("91", "lat") === null && PT.parseCoord("181", "lon") === null, "out-of-range coordinates are rejected");
+ok(Math.abs(PT.parseCoord("39°17'27\" N", "lat") - 39.290833) < 0.000001, "DMS latitude");
+var pasted = PT.parseCoordPair("(39.2909, -76.6108)");
+ok(pasted && pasted.lat === 39.2909 && pasted.lon === -76.6108, "a maps paste splits into lat and lon");
+var pastedHemi = PT.parseCoordPair("39.2909 N, 76.6108 W");
+ok(pastedHemi && pastedHemi.lat === 39.2909 && pastedHemi.lon === -76.6108, "a hemisphere pair splits");
+
+ok(PT.times({ year: 2026, month: 11, day: 7, lat: 91, lon: 0, tzHours: 0, method: "isna" }) === null,
+   "latitude 91 produces no times");
+ok(PT.times({ year: 2026, month: 2, day: 31, lat: 39, lon: -76, tzHours: -5, method: "isna" }) === null,
+   "31 February produces no times");
+
+// angle fits must residual-check the method that gets saved, not the one that was selected
+var dubaiFit = PT.fit({ year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon,
+                        tzHours: -5, method: "dubai",
+                        observed: { fajr: mwl.fajr, dhuhr: mwl.dhuhr, asr: mwl.asr,
+                                    maghrib: mwl.maghrib, isha: mwl.isha } });
+ok(dubaiFit && dubaiFit.ok, "fitting MWL times while Dubai is selected still succeeds");
+var dubaiWorst = 0;
+["fajr", "dhuhr", "asr", "maghrib", "isha"].forEach(function (k) {
+    if (dubaiFit && dubaiFit.residual && Math.abs(dubaiFit.residual[k]) > dubaiWorst)
+        dubaiWorst = Math.abs(dubaiFit.residual[k]);
+});
+ok(dubaiWorst === 0, "the reported residual matches the saved configuration, worst " + dubaiWorst);
+var dubaiAgain = dubaiFit && PT.times({
+    year: 2026, month: 11, day: 15, lat: MASJID.lat, lon: MASJID.lon, tzHours: -5,
+    method: dubaiFit.method, highLat: "none",
+    fajrAngle: dubaiFit.fajrAngle || null, ishaAngle: dubaiFit.ishaAngle || null,
+    ishaInterval: dubaiFit.ishaInterval || undefined,
+    asr: dubaiFit.asr, offsets: dubaiFit.offsets
+});
+ok(dubaiAgain && dubaiAgain.fajr === mwl.fajr && dubaiAgain.isha === mwl.isha,
+   "the saved Dubai-selected fit reproduces the entered times");
+
+var manifest = require("../manifest.json");
+function setting(key) {
+    var list = manifest.metadata.settings;
+    for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+    return null;
+}
+var manifestCities = setting("city").options.map(function (o) { return o.value; })
+    .filter(function (v) { return v !== "auto" && v !== "custom"; });
+ok(manifestCities.join(",") === C.ids().join(","), "manifest cities stay in lockstep with lib/cities.js");
+var manifestMethods = setting("method").options.map(function (o) { return o.value; })
+    .filter(function (v) { return v !== "auto"; });
+ok(manifestMethods.join(",") === Object.keys(PT.METHODS).join(","),
+   "manifest methods stay in lockstep with the engine");
 
 // ---------------------------------------------------------------- report
 console.log(messages.join("\n") || "all checks passed");
