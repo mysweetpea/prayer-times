@@ -84,6 +84,8 @@ ok(custom.city === 'custom' && custom.latitude === 21.4208 && custom.longitude =
    'custom coordinates are echoed after parsing');
 ok(custom.times.fajr === mecca.times.fajr && custom.times.isha === mecca.times.isha,
    'Mecca coordinates match the Mecca preset, got ' + custom.times.fajr + ' / ' + custom.times.isha);
+ok(run(['--city', 'London', '--date', '2026-11-07', '--method', 'ISNA', '--high-lat', 'None']).code === 0,
+   'city, method and high-latitude flags are case-insensitive');
 ok(run(['--lat', '99', '--lon', '0']).code === 1, 'latitude 99 is rejected');
 ok(run(['--lat', '21.4']).code === 1, 'latitude without longitude is rejected');
 ok(run(['--lon', '181', '--lat', '0']).code === 1, 'longitude 181 is rejected');

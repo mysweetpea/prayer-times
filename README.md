@@ -14,14 +14,16 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
   window), one rail with the whole day in six cells, then the tables.
 - Seven-day and whole-month tables, Umm al-Qura Hijri dates, and the next six
   Islamic holidays with day counts.
-- Settings live in the panel itself (the sliders glyph in the header): a
-  searchable city list, calculation method, Asr school, high-latitude rule,
-  clock, Hijri shift and per-prayer minute offsets. The host's own settings
-  page in Ryoku Hub renders the same keys, but nobody finds it from the bar.
+- **Setup** in the header is the only door to settings. It opens on four
+  groups: Place, Calculation, Display, and minute adjustments. Place is a
+  searchable list (saved masjids, then cities). A new masjid is two steps —
+  where it is, then today's times — and Back returns to that list. Done is
+  the only control that writes, and it closes the panel. Today, Week, Month
+  and Holidays stay in one bar under the date, in the same place on every page.
 - 45 preset cities and ten calculation methods (MWL, ISNA, Egyptian, Karachi,
   Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
   the convention that country actually uses.
-- **Any local masjid, matched from its own timetable.** Settings → Location →
+- **Any local masjid, matched from its own timetable.** Setup → Place →
   "New masjid…" takes a name, a place and today's five times. Coordinates can
   be `39.29`, `39.29 N` or a maps paste (`39.29, -76.61`) into either field.
   Afternoon times can be typed the way a timetable prints them (`1:08`, `5:05`,
@@ -29,10 +31,12 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
   The widget solves the two twilight angles and the minute corrections that
   reproduce that table, saves the masjid, and uses it from then on. Several
   masjids can be saved and switched between from the same searchable list.
-- **Daylight saving is not a setting.** The solve is geometry plus whole
-  minutes of precaution, and each date is computed on its own offset, so the
-  same saved masjid is correct in January and in July — a fall-back morning
-  moves the clock, not the fit.
+- **Set the sheet once.** The five times you type fix that day exactly and
+  solve the angles and precaution minutes for every other date. Daylight
+  saving is not a setting: each date is drawn on that date's own clock, so
+  the spring-forward morning jumps one hour and the fall-back morning comes
+  back one hour. The minutes of precaution stay put. January and July use
+  the same saved masjid.
 - Honest about its own limits: a timezone no preset covers says so instead of
   quietly showing another city's times, and a date with no twilight says that
   instead of printing six dashes.
@@ -96,7 +100,7 @@ ryoku plugin add <git-url> --bar --yes
 Above roughly 48 degrees of latitude the sun sometimes never reaches 18 degrees
 below the horizon. On `none` those times are simply absent and the panel says so;
 pick `angle` (the usual choice) or one of the night-fraction rules under
-Settings → High latitude. The rules only fill what the angle could not reach —
+Setup → High latitude. The rules only fill what the angle could not reach —
 they never invent a sunset.
 
 A preset city in another timezone is rendered on your own clock, with the
@@ -105,7 +109,7 @@ times do not look like a bug.
 
 ## Panel segments
 
-Clicking the glyph opens a 380 px panel:
+Clicking the glyph opens a 380 px panel. Today, Week, Month and Holidays sit in one bar under the date:
 
 - **TODAY** - the next-prayer band (name, time, countdown, progress), the day rail
   with all six times, Islamic midnight, the last third of the night, Qibla
@@ -115,17 +119,16 @@ Clicking the glyph opens a 380 px panel:
   holidays dotted, a visible position bar on the right.
 - **HOLIDAYS** - the next six Islamic holidays with Gregorian date, Hijri date and
   a day countdown. Holidays within 30 days are marked in gold.
-- **SETTINGS** - the sliders glyph in the header. Location opens a searchable
-  list: saved masjids, "New masjid…", and the preset cities. The masjid that is
-  already selected can be edited from that same list. Calculation and the
-  high-latitude rule open scrollable lists; Asr, clock and Hijri shift are
-  segmented; the six prayer offsets are steppers. While a saved masjid is live,
-  the method, Asr school and offsets shown are that masjid's own, and editing
-  them edits the masjid. The Asr and method controls keep the value you just
-  picked, including before Done.
+- **SETUP** - the word in the header, and a tap on the place name. The page
+  is four groups: Place, Calculation (method, Asr, high latitude), Display
+  (clock and Hijri shift), and minute adjustments. Place opens a searchable
+  list. Calculation and high latitude open their own lists. Back from a list
+  returns to Setup. Back from a masjid returns to Places. Done writes and
+  closes. While a saved masjid is live, method, Asr and the offsets belong to
+  that masjid, and the controls keep the value you just picked.
 - **The panel writes nothing while it is open.** Every control (city, method,
   Asr, clock, Hijri shift, offsets, the masjid form) is staged; Done commits it
-  and Match times saves the masjid and closes the panel. A settings write makes
+  and Use these times saves the masjid and closes the panel. A settings write makes
   the host re-derive the bar and tear down the slot the panel is bound to, so
   writing from inside the panel is what used to make it vanish mid-setup.
 
@@ -136,6 +139,18 @@ The city header shows an `AUTO` tag while the location comes from the system
 timezone — a zone is not a city, so that is a starting point, not an answer.
 
 ## Matching a masjid's own timetable
+
+A preset city is the calculated time for that point on the map. A masjid's
+printed sheet is that calculation plus a few minutes of precaution, so
+Baltimore the city and the Islamic Society of Baltimore are not the same
+clock. On 13 December 2026 the city is a minute or two earlier than ISB's
+own sheet (Fajr 5:59, Dhuhr 12:02, Asr 2:27, Maghrib 4:47, Isha 6:05).
+
+Setup → Place → the masjid (or New masjid) → type those five times → **Use
+these times**. The line under the row shows what is on screen now and what
+will replace it. The day you type is kept exactly; every other date follows
+from that fit. Empty coordinate fields use the place already selected, so
+you do not have to look up a latitude to correct today.
 
 Mosques publish a table, not an angle. Type today's five times once — `5:35`,
 `5:35 PM`, `17:35` and `5:35 p.m.` are the same clock, and an afternoon column

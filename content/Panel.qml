@@ -57,6 +57,9 @@ Item {
         readonly property real stripH: 44 * s
         readonly property real ctrlH: 20 * s
         readonly property int visibleMonthRows: 13
+        readonly property int glide: 420
+        readonly property int fade: 220
+        readonly property real passed: 0.65
     }
 
     readonly property var tabs: [
@@ -168,7 +171,8 @@ Item {
     }
     // the ±30 range matches the service's bounded(); keep the two in step
     function bumpOffset(key, delta) {
-        var v = Math.max(-30, Math.min(30, root.offsetValue(key) + delta));
+        var span = PT.LIMITS.offsetMinutes;
+        var v = Math.max(-span, Math.min(span, root.offsetValue(key) + delta));
         var m = root.selectedMasjid();
         if (m) {
             var copy = root.clone(m);
@@ -252,6 +256,14 @@ Item {
         root.calGood = false;
         root.coordMsg = "";
         if (lat === null || lon === null) {
+            // the place already on screen is enough; coordinates are only
+            // required when nothing has been chosen yet
+            if (svc.placeLat !== 0 || svc.placeLon !== 0) {
+                lat = svc.placeLat;
+                lon = svc.placeLon;
+            }
+        }
+        if (lat === null || lon === null) {
             root.coordMsg = "Set the masjid's latitude and longitude first. 39.29 N and a maps paste both work.";
             root.calMsg = "";
             return;
@@ -273,9 +285,15 @@ Item {
                 : "Could not match these times to this location.";
             return;
         }
-        var name = String(root.formName).trim() || "My masjid";
+        var name = String(root.formName).trim() || (svc.cityName || "My masjid");
         var editing = root.selectedMasjid();
         var id = (editing && editing.id) ? String(editing.id) : root.freshMasjidId(name);
+        var today = new Date();
+        var anchor = {
+            y: today.getFullYear(), m: today.getMonth() + 1, d: today.getDate(),
+            fajr: read.observed.fajr, dhuhr: read.observed.dhuhr, asr: read.observed.asr,
+            maghrib: read.observed.maghrib, isha: read.observed.isha
+        };
         // location is stored on the masjid. Keep any other draft (clock, Hijri,
         // high latitude) so matching does not throw those away.
         var staged = {};
@@ -285,22 +303,25 @@ Item {
         }
         root.pending = ({});
         root.pendingMasjid = null;
-        // a write tears down the bar slot this panel is bound to: close first
-        root.settingsOpen = false;
-        root.picker = "";
-        svc.closePanelNow();
-        var saved = svc.putMasjid({
+        var entry = {
             id: id, name: name, lat: String(lat), lon: String(lon),
             method: fit.method,
             asr: fit.asr === 2 ? "hanafi" : "standard",
             fajrAngle: fit.fajrAngle || 0,
             ishaAngle: fit.ishaAngle || 0,
             ishaInterval: fit.ishaInterval || 0,
+            anchor: anchor,
             offsets: {
                 fajr: fit.offsets.fajr, sunrise: 0, dhuhr: fit.offsets.dhuhr,
                 asr: fit.offsets.asr, maghrib: fit.offsets.maghrib, isha: fit.offsets.isha
             }
-        });
+        };
+        // adopt first so the bar shows the typed clocks before the host
+        // rebuilds the slot, then persist
+        var saved = svc.putMasjid(entry);
+        root.settingsOpen = false;
+        root.picker = "";
+        svc.closePanelNow();
         if (!saved)
             return;
         svc.commitPending(staged, null);
@@ -320,11 +341,33 @@ Item {
         root.settingsOpen = true;
         root.picker = "";
     }
-    // Back keeps a valid draft. An invalid coordinate is left behind so the
-    // user can return to the list without being stuck on the form.
+    function pageTitle() {
+        if (!root.settingsOpen)
+            return root.service ? root.service.cityName : "";
+        if (root.picker === "city")
+            return "Places";
+        if (root.picker === "method")
+            return "Calculation";
+        if (root.picker === "highlat")
+            return "High latitude";
+        if (root.picker === "custom")
+            return root.selectedMasjid() ? "Edit masjid" : "New masjid";
+        return "Setup";
+    }
+    function backLabel() {
+        return root.picker === "custom" ? "Places" : "Setup";
+    }
+    // Back keeps a valid draft. A masjid form returns to the place list;
+    // every other page returns to Setup. An invalid coordinate is dropped
+    // so the list is never blocked.
     function leavePicker() {
-        if (root.picker === "custom" && root.formCoordsOk())
-            root.commitForm();
+        if (root.picker === "custom") {
+            if (root.formCoordsOk())
+                root.commitForm();
+            root.coordMsg = "";
+            root.picker = "city";
+            return;
+        }
         root.coordMsg = "";
         root.picker = "";
     }
@@ -451,7 +494,17 @@ Item {
         var clock24 = root.flagOn(root.val("clock24", false));
         for (var j = 0; j < keys.length; ++j)
             bits.push(PT.fmt(read.observed[keys[j]], clock24));
-        return "Will use  " + bits.join("   ");
+        var nowBits = [];
+        var rows = root.service ? root.service.rows : [];
+        for (var n = 0; n < rows.length; ++n) {
+            if (rows[n].key !== "sunrise")
+                nowBits.push(rows[n].time);
+        }
+        var next = bits.join("   ");
+        var current = nowBits.join("   ");
+        if (current !== "" && current !== next)
+            return "On screen now:  " + current + "\nThese replace them:  " + next;
+        return "Will use  " + next;
     }
     function cellHint(key) {
         var text = String(root.calTimes[key] || "");
@@ -912,21 +965,51 @@ Item {
         spacing: root.m.gap
         visible: root.service !== null
 
-        // header: the city is the door to settings, the gear is the bell
+        // One header for every page. On the board it names the place and
+        // offers Setup. Inside Setup the left side is the way back, and Done
+        // is the only control that writes.
         Item {
             id: header
             width: parent.width
-            height: 22 * root.s
+            height: 26 * root.s
+
+            Row {
+                id: backBtn
+                visible: root.settingsOpen && root.picker !== ""
+                width: visible ? implicitWidth : 0
+                height: parent.height
+                spacing: 3 * root.s
+                anchors.verticalCenter: parent.verticalCenter
+
+                Mark {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 12 * root.s
+                    height: 12 * root.s
+                    role: "back"
+                    color: Theme.accent
+                }
+                Text {
+                    id: backText
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.backLabel()
+                    color: Theme.accent
+                    font.family: Theme.font
+                    font.pixelSize: 11 * root.s
+                }
+                TapHandler { onTapped: root.leavePicker() }
+                Hit {}
+            }
 
             Text {
                 id: headerTitle
-                anchors.left: parent.left
+                anchors.left: backBtn.right
+                anchors.leftMargin: backBtn.visible ? 10 * root.s : 0
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, parent.width - headerRight.width - 30 * root.s)
-                text: root.settingsOpen ? "Settings" : (root.service ? root.service.cityName : "")
+                width: Math.max(0, parent.width - headerRight.width - backBtn.width - (backBtn.visible ? 16 : 8) * root.s)
+                text: root.pageTitle()
                 color: Theme.bright
                 font.family: Theme.display
-                font.pixelSize: 17 * root.s
+                font.pixelSize: root.settingsOpen && root.picker !== "" ? 15 * root.s : 17 * root.s
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 TapHandler {
@@ -940,7 +1023,7 @@ Item {
                 id: headerRight
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8 * root.s
+                spacing: 10 * root.s
 
                 Rectangle {
                     visible: !root.settingsOpen && root.service && root.service.cityEstimated
@@ -960,12 +1043,6 @@ Item {
                     }
                 }
 
-                ActionButton {
-                    visible: root.settingsOpen
-                    anchors.verticalCenter: parent.verticalCenter
-                    label: "Done"
-                    onTapped: root.closeSettings()
-                }
                 Text {
                     id: headerAction
                     visible: !root.settingsOpen
@@ -976,59 +1053,23 @@ Item {
                     font.pixelSize: 9.5 * root.s
                 }
 
-                Item {
-                    id: gearBtn
-                    width: 18 * root.s
-                    height: 18 * root.s
+                Text {
+                    visible: !root.settingsOpen
                     anchors.verticalCenter: parent.verticalCenter
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: -2 * root.s
-                        color: gearHover.hovered ? Theme.ghost : "transparent"
-                        opacity: 0.4
-                    }
-                    // three sliders, drawn here: the kit ships no settings glyph
-                    Item {
-                        anchors.centerIn: parent
-                        width: 13 * root.s
-                        height: 13 * root.s
-                        transform: Scale {
-                            xScale: 13 * root.s / 24
-                            yScale: 13 * root.s / 24
-                            origin.x: 0
-                            origin.y: 0
-                        }
-                        Repeater {
-                            model: [
-                                { y: 5, from: 3, to: 21, knob: 8 },
-                                { y: 12, from: 3, to: 21, knob: 16 },
-                                { y: 19, from: 3, to: 21, knob: 12 }
-                            ]
-                            delegate: Item {
-                                required property var modelData
-                                width: 24
-                                height: 24
-                                Rectangle {
-                                    x: modelData.from
-                                    y: modelData.y
-                                    width: modelData.to - modelData.from
-                                    height: 1.6
-                                    color: root.settingsOpen ? Theme.bright : Theme.dim
-                                }
-                                Rectangle {
-                                    x: modelData.knob - 1.6
-                                    y: modelData.y - 3
-                                    width: 3.2
-                                    height: 7
-                                    color: root.settingsOpen ? Theme.bright : Theme.dim
-                                }
-                            }
-                        }
-                    }
-                    TapHandler {
-                        onTapped: root.settingsOpen ? root.closeSettings() : root.openSettings()
-                    }
-                    Hit { id: gearHover }
+                    text: "Setup"
+                    color: setupHover.hovered ? Theme.bright : Theme.accent
+                    font.family: Theme.font
+                    font.pixelSize: 11 * root.s
+                    HoverHandler { id: setupHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: root.openSettings() }
+                    Hit {}
+                }
+
+                ActionButton {
+                    visible: root.settingsOpen
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: "Done"
+                    onTapped: root.closeSettings()
                 }
             }
         }
@@ -1059,6 +1100,65 @@ Item {
                 font.pixelSize: 10.5 * root.s
                 elide: Text.ElideLeft
                 maximumLineCount: 1
+            }
+        }
+
+
+        // ---- tabs: one bar, four equal pages, always in the same place
+        Row {
+            id: tabRow
+            width: parent.width
+            height: 26 * root.s
+            spacing: 0
+            visible: !root.settingsOpen
+
+            Repeater {
+                model: root.tabs
+                delegate: Item {
+                    required property var modelData
+                    width: tabRow.width / Math.max(1, root.tabs.length)
+                    height: tabRow.height
+
+                    Row {
+                        id: tabText
+                        anchors.centerIn: parent
+                        spacing: 4 * root.s
+                        Mark {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 11 * root.s
+                            height: 11 * root.s
+                            role: modelData.value
+                            color: root.tab === modelData.value ? Theme.accent : Theme.faint
+                            Behavior on color { ColorAnimation { duration: root.m.fade } }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label
+                            color: root.tab === modelData.value ? Theme.bright
+                                 : (tabHover.hovered ? Theme.dim : Theme.faint)
+                            font.family: Theme.font
+                            font.pixelSize: 10.5 * root.s
+                        }
+                    }
+
+                    Rectangle {
+                        visible: root.tab === modelData.value
+                        anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 8 * root.s, tabText.implicitWidth + 8 * root.s)
+                        height: 2 * root.s
+                        color: Theme.accent
+                    }
+
+                    HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler {
+                        onTapped: {
+                            root.settingsOpen = false;
+                            root.tab = modelData.value;
+                        }
+                    }
+                    Hit {}
+                }
             }
         }
 
@@ -1113,11 +1213,25 @@ Item {
                      : (root.service && root.service.nextIsNight ? Theme.moonGlow : Theme.sunGold)
             }
 
+            Mark {
+                id: heroMark
+                x: 12 * root.s
+                y: 12 * root.s
+                width: 22 * root.s
+                height: 22 * root.s
+                role: root.service && root.service.nextKey ? root.service.nextKey : "dhuhr"
+                live: root.service && root.service.isNow
+                color: root.service && root.service.nextIsNight ? Theme.moonGlow : Theme.sunGold
+                Behavior on color { ColorAnimation { duration: root.m.fade } }
+            }
+
             Text {
                 id: heroName
-                x: 12 * root.s
+                x: heroMark.x + heroMark.width + 8 * root.s
                 y: 8 * root.s
+                width: Math.max(0, parent.width - x - heroCount.implicitWidth - 10 * root.s)
                 text: root.service ? root.service.nextLabel : ""
+                elide: Text.ElideRight
                 color: root.service && root.service.isNow ? Theme.accent : Theme.bright
                 font.family: Theme.display
                 font.pixelSize: 26 * root.s
@@ -1138,7 +1252,7 @@ Item {
 
             Row {
                 id: heroMeta
-                x: 12 * root.s
+                x: heroName.x
                 y: heroName.y + heroName.height + 2 * root.s
                 spacing: 10 * root.s
                 Text {
@@ -1169,6 +1283,8 @@ Item {
                 width: parent.width * Math.max(0, Math.min(1, root.service ? root.service.progress : 0))
                 height: 3 * root.s
                 color: root.service && root.service.isNow ? Theme.accent : Theme.sunGold
+                Behavior on width { NumberAnimation { duration: root.m.glide; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: root.m.fade } }
             }
         }
 
@@ -1197,15 +1313,28 @@ Item {
                         color: root.service && root.service.isNow ? Theme.accent : Theme.sunGold
                     }
 
-                    Text {
+                    Row {
                         id: cellLabel
                         anchors.top: parent.top
-                        anchors.topMargin: 6 * root.s
-                        x: (strip.width / 6 - cellLabel.implicitWidth) / 2
-                        text: modelData.label || ""
-                        color: root.isNextToday(modelData) ? Theme.bright : Theme.faint
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
+                        anchors.topMargin: 5 * root.s
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 2 * root.s
+                        Mark {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 9 * root.s
+                            height: 9 * root.s
+                            role: modelData.key || ""
+                            color: root.isNextToday(modelData)
+                                   ? (root.service && root.service.nextIsNight ? Theme.moonGlow : Theme.sunGold)
+                                   : Theme.faint
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label || ""
+                            color: root.isNextToday(modelData) ? Theme.bright : Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9 * root.s
+                        }
                     }
 
                     Text {
@@ -1214,7 +1343,9 @@ Item {
                         x: (strip.width / 6 - width) / 2
                         text: modelData.timeShort
                         color: root.cellColor(modelData)
-                        opacity: root.cellPassed(modelData) ? 0.65 : 1
+                        opacity: root.cellPassed(modelData) ? root.m.passed : 1
+                        Behavior on opacity { NumberAnimation { duration: root.m.fade } }
+                        Behavior on color { ColorAnimation { duration: root.m.fade } }
                         font.family: Theme.mono
                         font.pixelSize: 11 * root.s
                     }
@@ -1233,51 +1364,6 @@ Item {
             font.family: Theme.font
             font.pixelSize: 9.5 * root.s
             wrapMode: Text.WordWrap
-        }
-
-        // ---- tabs
-        Row {
-            id: tabRow
-            width: parent.width
-            height: 22 * root.s
-            spacing: 16 * root.s
-            visible: !root.settingsOpen
-
-            Repeater {
-                model: root.tabs
-                delegate: Item {
-                    required property var modelData
-                    width: tabText.implicitWidth
-                    height: tabRow.height
-
-                    Text {
-                        id: tabText
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: root.tab === modelData.value ? Theme.bright
-                             : (tabHover.hovered ? Theme.dim : Theme.faint)
-                        font.family: Theme.font
-                        font.pixelSize: 10.5 * root.s
-                    }
-
-                    Rectangle {
-                        visible: root.tab === modelData.value
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 2 * root.s
-                        color: Theme.accent
-                    }
-
-                    HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler {
-                        onTapped: {
-                            root.settingsOpen = false;
-                            root.tab = modelData.value;
-                        }
-                    }
-                    Hit {}
-                }
-            }
         }
 
         // ---- tables
@@ -1572,31 +1658,6 @@ Item {
                 width: parent.width
                 spacing: root.m.gap
 
-                // sub-view header
-                Item {
-                    width: parent.width
-                    height: root.picker === "" ? 0 : 20 * root.s
-                    visible: root.picker !== ""
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "‹  " + (root.picker === "city" ? "Location"
-                                     : root.picker === "custom"
-                                       ? (root.selectedMasjid() ? String(root.selectedMasjid().name || "Masjid")
-                                                              : "New masjid")
-                                     : root.picker === "highlat" ? "High latitude"
-                                     : "Calculation method")
-                        color: Theme.accent
-                        font.family: Theme.font
-                        font.pixelSize: 10.5 * root.s
-                        TapHandler {
-                            onTapped: root.leavePicker()
-                        }
-                        Hit {}
-                    }
-                }
-
                 Item {
                     width: parent.width
                     height: root.picker === "city" ? 28 * root.s : 0
@@ -1621,7 +1682,7 @@ Item {
                         visible: citySearch.text.length === 0
                         x: 6 * root.s
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Search cities and masjids"
+                        text: "Search places"
                         color: Theme.faint
                         opacity: 0.55
                         font.family: Theme.mono
@@ -1638,8 +1699,18 @@ Item {
 
                 Text {
                     width: parent.width
+                    visible: root.picker === "city" && root.cityFilter === ""
+                    topPadding: 6 * root.s
+                    text: "Saved masjids first, then cities."
+                    color: Theme.faint
+                    font.family: Theme.font
+                    font.pixelSize: 9 * root.s
+                }
+
+                Text {
+                    width: parent.width
                     visible: root.picker === "city" && root.locationOptions().length === 0
-                    text: "No city matches that."
+                    text: "No place matches that."
                     color: Theme.faint
                     font.family: Theme.font
                     font.pixelSize: 10 * root.s
@@ -1691,6 +1762,7 @@ Item {
                             return;
                         }
                         root.pendingMasjid = null;
+                        if (root.service) root.service.releaseMasjid();
                         root.stage("city", value);
                         if (String(value).indexOf("masjid:") !== 0) {
                             root.stage("latitude", "");
@@ -1701,12 +1773,20 @@ Item {
                     }
                 }
 
-                // the custom masjid form: name and coordinates, nothing else —
-                // the method and the offsets below already apply to it
+                // two steps: where the masjid is, then the timetable it prints
                 Column {
                     width: parent.width
                     spacing: 0
                     visible: root.picker === "custom"
+
+                    Text {
+                        width: parent.width
+                        text: "1   Place"
+                        color: Theme.dim
+                        font.family: Theme.font
+                        font.pixelSize: 10 * root.s
+                        bottomPadding: 4 * root.s
+                    }
 
                     Field {
                         label: "Name"
@@ -1775,19 +1855,17 @@ Item {
                         topPadding: 8 * root.s
                         text: root.coordMsg !== ""
                               ? root.coordMsg
-                              : "Paste both coordinates from a map into either field, or type 39.29 N and 76.61 W. Nothing is saved until Match times or Done."
+                              : "Paste both coordinates from a map into either field, or leave them blank to use the place already on screen. Nothing is saved until Use these times or Done."
                         color: root.coordMsg !== "" ? Theme.gold : Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
                         wrapMode: Text.WordWrap
                     }
 
-                    // the point of the form: read their timetable once and never
-                    // touch it again
                     Text {
                         width: parent.width
-                        topPadding: 16 * root.s
-                        text: "Match your masjid's times"
+                        topPadding: 14 * root.s
+                        text: "2   Today's times"
                         color: Theme.dim
                         font.family: Theme.font
                         font.pixelSize: 10 * root.s
@@ -1795,7 +1873,8 @@ Item {
                     Text {
                         width: parent.width
                         topPadding: 2 * root.s
-                        text: "Type today's five times the way the timetable prints them. Afternoon times can leave off PM. The line under the row shows exactly what will be calculated."
+                        bottomPadding: 2 * root.s
+                        text: "Type them once, as printed. 5:35, 5:35 PM and 17:35 are the same clock. Daylight saving and the rest of the year follow from this day. The line below is what will be saved."
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
@@ -1858,7 +1937,7 @@ Item {
                         ActionButton {
                             x: 2 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            label: "Match times"
+                            label: "Use these times"
                             onTapped: root.calibrate()
                         }
                         Text {
@@ -1891,8 +1970,9 @@ Item {
                         width: parent.width
                         topPadding: 4 * root.s
                         text: root.timetableHint()
-                        color: root.timetableHint().indexOf("out of order") !== -1
-                               || root.timetableHint().indexOf("not a clock") !== -1 ? Theme.gold : Theme.faint
+                        color: root.timetableHint().indexOf("replace") !== -1 ? Theme.bright
+                             : (root.timetableHint().indexOf("out of order") !== -1
+                               || root.timetableHint().indexOf("not a clock") !== -1 ? Theme.gold : Theme.faint)
                         font.family: Theme.font
                         font.pixelSize: 9 * root.s
                         wrapMode: Text.WordWrap
@@ -1916,21 +1996,64 @@ Item {
 
                     Text {
                         width: parent.width
-                        bottomPadding: 6 * root.s
-                        text: "Choose a city, or add your masjid and type today's times. Nothing is saved until Done."
+                        bottomPadding: 8 * root.s
+                        text: "Done saves this page and closes the panel."
                         color: Theme.faint
                         font.family: Theme.font
                         font.pixelSize: 9.5 * root.s
                         wrapMode: Text.WordWrap
                     }
 
+                    Row {
+                        spacing: 5 * root.s
+                        bottomPadding: 2 * root.s
+                        Mark {
+                            width: 11 * root.s
+                            height: 11 * root.s
+                            role: "place"
+                            color: Theme.faint
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: "Place"
+                            color: Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
                     SettingRow {
                         label: "Location"
                         value: root.cityValue()
                         onTapped: root.picker = "city"
                     }
                     SettingRow {
-                        label: "Calculation"
+                        label: "Today's sheet"
+                        value: "Set once"
+                        onTapped: root.picker = "custom"
+                    }
+
+                    Row {
+                        spacing: 5 * root.s
+                        topPadding: 12 * root.s
+                        bottomPadding: 2 * root.s
+                        Mark {
+                            width: 11 * root.s
+                            height: 11 * root.s
+                            role: "calc"
+                            color: Theme.faint
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: "Calculation"
+                            color: Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    SettingRow {
+                        label: "Method"
                         value: root.methodValue()
                         onTapped: root.picker = "method"
                     }
@@ -1958,7 +2081,31 @@ Item {
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
+                    SettingRow {
+                        label: "High latitude"
+                        value: root.labelOf(root.service ? root.service.highLatOptions : [], String(root.val("highLat", "none")))
+                        onTapped: root.picker = "highlat"
+                    }
 
+                    Row {
+                        spacing: 5 * root.s
+                        topPadding: 12 * root.s
+                        bottomPadding: 2 * root.s
+                        Mark {
+                            width: 11 * root.s
+                            height: 11 * root.s
+                            role: "display"
+                            color: Theme.faint
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: "Display"
+                            color: Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 9 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
                     Item {
                         width: parent.width
                         height: 26 * root.s
@@ -2007,12 +2154,6 @@ Item {
                         }
                         Rule { anchors.bottom: parent.bottom }
                     }
-
-                    SettingRow {
-                        label: "High latitude"
-                        value: root.labelOf(root.service ? root.service.highLatOptions : [], String(root.val("highLat", "none")))
-                        onTapped: root.picker = "highlat"
-                    }
                 }
 
                 // offsets, one minute per press: the knob for matching a masjid
@@ -2025,15 +2166,26 @@ Item {
                     Item {
                         width: parent.width
                         height: 20 * root.s
-                        Text {
+                        Row {
                             anchors.left: parent.left
                             anchors.leftMargin: 6 * root.s
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 4 * root.s
-                            text: "Offsets, minutes"
-                            color: Theme.faint
-                            font.family: Theme.font
-                            font.pixelSize: 9.5 * root.s
+                            spacing: 5 * root.s
+                            Mark {
+                                width: 11 * root.s
+                                height: 11 * root.s
+                                role: "adjust"
+                                color: Theme.faint
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: "Adjustments, in minutes"
+                                color: Theme.faint
+                                font.family: Theme.font
+                                font.pixelSize: 9.5 * root.s
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
                         }
                     }
 
@@ -2117,14 +2269,26 @@ Item {
                 }
             }
 
-            Text {
+            Row {
                 id: qiblaText
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
-                text: root.service ? root.service.qiblaText : ""
-                color: Theme.faint
-                font.family: Theme.mono
-                font.pixelSize: 9 * root.s
+                spacing: 4 * root.s
+                Mark {
+                    width: 12 * root.s
+                    height: 12 * root.s
+                    role: "qibla"
+                    bearing: root.service ? root.service.qiblaDeg : 0
+                    color: Theme.faint
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.service ? root.service.qiblaText : ""
+                    color: Theme.faint
+                    font.family: Theme.mono
+                    font.pixelSize: 9 * root.s
+                }
             }
 
             Row {
@@ -2133,6 +2297,13 @@ Item {
                 anchors.bottom: parent.bottom
                 spacing: 4 * root.s
                 visible: textItem.text.length > 0
+                Mark {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 10 * root.s
+                    height: 10 * root.s
+                    role: "holiday"
+                    color: root.service && root.service.holidaySoon ? Theme.gold : Theme.dim
+                }
                 Text {
                     id: textItem
                     anchors.verticalCenter: parent.verticalCenter

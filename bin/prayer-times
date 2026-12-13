@@ -111,19 +111,19 @@ for (let i = 2; i < process.argv.length; ++i) {
     } else if (arg === '--method') {
         if (++i >= process.argv.length || process.argv[i].startsWith('-'))
             fail('--method requires an id');
-        methodOverride = process.argv[i];
+        methodOverride = process.argv[i].toLowerCase();
         if (!PT.METHODS[methodOverride])
             fail(`unknown method: ${methodOverride}`);
     } else if (arg === '--high-lat') {
         if (++i >= process.argv.length || process.argv[i].startsWith('-'))
             fail('--high-lat requires a rule');
-        highLat = process.argv[i];
+        highLat = process.argv[i].toLowerCase();
         if (!['none', 'middle', 'seventh', 'angle'].includes(highLat))
             fail(`unknown high-latitude rule: ${highLat}`);
     } else if (arg === '--city') {
         if (++i >= process.argv.length || process.argv[i].startsWith('-'))
             fail('--city requires an id');
-        cityId = process.argv[i] === 'auto' ? null : process.argv[i];
+        cityId = process.argv[i].toLowerCase() === 'auto' ? null : process.argv[i].toLowerCase();
     } else if (arg === '--date') {
         if (++i >= process.argv.length || process.argv[i].startsWith('-'))
             fail('--date requires YYYY-MM-DD');

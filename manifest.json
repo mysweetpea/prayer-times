@@ -1,7 +1,7 @@
 {
   "id": "prayer-times",
   "name": "Prayer Times",
-  "version": "1.8.0",
+  "version": "1.11.0",
   "author": "Sweet Pea <sweetpea@mysweetpea.cc>",
   "description": "Prayer times in the QS Bar: next prayer with a live countdown, a full-day panel with Umm al-Qura Hijri dates, Islamic holidays, a month table and Qibla. Offline, no network. Search a city, or add a masjid by pasting its coordinates and today's timetable.",
   "license": "MIT",
@@ -24,7 +24,8 @@
     "bin/prayer-times",
     "lib/cities.js",
     "lib/hijri.js",
-    "lib/praytimes.js"
+    "lib/praytimes.js",
+    "content/Mark.qml"
   ],
   "capabilities": {
     "densities": [
@@ -423,7 +424,7 @@
       },
       {
         "key": "masjids",
-        "type": "string",
+        "type": "text",
         "label": "Saved masjids",
         "group": "Location",
         "default": ""

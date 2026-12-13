@@ -318,6 +318,10 @@ var withRule = PT.times({ year: 2026, month: 6, day: 21, lat: 59.3251, lon: 18.0
                           tzHours: 2, method: "mwl", asr: 1, highLat: "angle" });
 ok(noRule.fajr === null && noRule.isha === null, "Stockholm midsummer has no 18deg twilight");
 ok(withRule.fajr !== null && withRule.isha !== null, "angle rule fills it");
+var foldedRule = PT.times({ year: 2026, month: 6, day: 21, lat: 59.3251, lon: 18.0711,
+                            tzHours: 2, method: "mwl", asr: 1, highLat: "ANGLE" });
+ok(foldedRule.fajr === withRule.fajr && foldedRule.isha === withRule.isha,
+   "a high-latitude rule is case-insensitive");
 ok(Math.abs(withRule.fajr - 114) <= 1 && Math.abs(withRule.isha - 1420) <= 1,
    "angle rule matches the reference (01:54 / 23:40), got " + fmt(withRule.fajr) + " / " + fmt(withRule.isha));
 var polar = PT.times({ year: 2026, month: 6, day: 21, lat: 69.6492, lon: 18.9553,
@@ -536,6 +540,76 @@ var manifestMethods = setting("method").options.map(function (o) { return o.valu
     .filter(function (v) { return v !== "auto"; });
 ok(manifestMethods.join(",") === Object.keys(PT.METHODS).join(","),
    "manifest methods stay in lockstep with the engine");
+
+// ---------------------------------------------------------------- 7. input edges
+ok(PT.parseTime("5.35") === 335 && PT.parseTime("5:35 pm.") === 1055, "dot clocks and a trailing period");
+ok(PT.parseTime("24:00") === 1440 && PT.parseTime("24:01") === null && PT.parseTime("24:00 pm") === null,
+   "24:00 is the end of the day, and nothing past it");
+var midnight = PT.readTimetable({ fajr: "5:30", dhuhr: "12:15", asr: "3:30", maghrib: "5:10", isha: "12:20 AM" });
+ok(midnight.ok && midnight.observed.isha === 1440 + 20 && midnight.observed.asr === 15 * 60 + 30,
+   "12:20 AM stays after Maghrib, got " + (midnight.observed && midnight.observed.isha));
+ok(PT.readTimetable({ fajr: "  ", dhuhr: "12:00", asr: "3:00", maghrib: "6:00", isha: "7:00" }).reason === "missing",
+   "a blank prayer is missing, not zero");
+var equator = PT.times({ year: 2026, month: 3, day: 20, lat: 0, lon: 0, tzHours: 0, method: "MWL", asr: 1 });
+ok(equator && equator.fajr < equator.dhuhr && equator.dhuhr < equator.maghrib && equator.maghrib < equator.isha,
+   "the equator on a mixed-case method still runs in order");
+ok(PT.times({ year: 2024, month: 2, day: 29, lat: 21.42, lon: 39.83, tzHours: 3, method: "isna" }) !== null,
+   "29 February 2024 is a real day");
+ok(PT.times({ year: 2023, month: 2, day: 29, lat: 21.42, lon: 39.83, tzHours: 3, method: "isna" }) === null,
+   "29 February 2023 is rejected");
+ok(PT.times({ year: 1900, month: 2, day: 29, lat: 21.42, lon: 39.83, tzHours: 3, method: "isna" }) === null,
+   "1900 is not a leap year");
+ok(PT.times({ year: 2000, month: 2, day: 29, lat: 21.42, lon: 39.83, tzHours: 3, method: "isna" }) !== null,
+   "2000 is a leap year");
+var pole = PT.times({ year: 2026, month: 6, day: 21, lat: 90, lon: 0, tzHours: 0, method: "isna", asr: 1 });
+ok(pole === null || pole.dhuhr === null || typeof pole.dhuhr === "number", "the pole does not throw");
+ok(PT.parseCoord("90", "lat") === 90 && PT.parseCoord("-180", "lon") === -180, "the coordinate limits are included");
+ok(PT.parseCoord("90.0001", "lat") === null && PT.parseCoord("-180.0001", "lon") === null, "just past the limits is rejected");
+var words = PT.parseCoordPair("39.2909 N 76.6108 W");
+ok(words && words.lat === 39.2909 && words.lon === -76.6108, "a hemisphere pair without a comma");
+ok(PT.parseCoordPair("39.29") === null && PT.parseCoordPair("") === null, "a single coordinate is not a pair");
+// ISB's own sheet for 13 Dec 2026. The Baltimore preset is a few minutes
+// earlier; the fit, and the anchor for that day, must print the sheet.
+var isbSheet = { fajr: "5:59", dhuhr: "12:02", asr: "2:27 PM", maghrib: "4:47 PM", isha: "6:05 PM" };
+var isbRead = PT.readTimetable(isbSheet);
+var isbFit = PT.fit({ year: 2026, month: 12, day: 13, lat: 39.2909, lon: -76.6108, tzHours: -5,
+                      method: "isna", observed: isbSheet });
+ok(isbFit && isbFit.ok && isbFit.offsets.fajr === 2 && isbFit.offsets.maghrib === 3,
+   "ISB 13 Dec resolves to fajr +2 and maghrib +3");
+var isbAgain = PT.times({ year: 2026, month: 12, day: 13, lat: 39.2909, lon: -76.6108, tzHours: -5,
+                          method: isbFit.method, asr: isbFit.asr, highLat: "none", offsets: isbFit.offsets });
+var isbAnchor = { y: 2026, m: 12, d: 13, fajr: isbRead.observed.fajr, dhuhr: isbRead.observed.dhuhr,
+                  asr: isbRead.observed.asr, maghrib: isbRead.observed.maghrib, isha: isbRead.observed.isha };
+var isbShown = PT.withAnchor(isbAgain, isbAnchor, 2026, 12, 13);
+ok(isbShown.fajr === isbRead.observed.fajr && isbShown.dhuhr === isbRead.observed.dhuhr
+   && isbShown.asr === isbRead.observed.asr && isbShown.maghrib === isbRead.observed.maghrib
+   && isbShown.isha === isbRead.observed.isha,
+   "the day the sheet was typed is shown exactly");
+ok(PT.withAnchor(isbAgain, isbAnchor, 2026, 12, 14).fajr === isbAgain.fajr,
+   "the anchor does not rewrite the next day");
+
+// Daylight saving moves the wall clock by an hour and leaves the precaution
+// minutes alone. Offsets are the ones solved from ISB's 13 Dec sheet.
+function localNoonOffset(y, m, d) {
+    return -new Date(y, m - 1, d, 12).getTimezoneOffset() / 60;
+}
+function isbDhuhr(y, m, d) {
+    return PT.times({
+        year: y, month: m, day: d, lat: 39.2909, lon: -76.6108,
+        tzHours: localNoonOffset(y, m, d), method: "isna", asr: 1, highLat: "none",
+        offsets: isbFit.offsets
+    }).dhuhr;
+}
+ok(isbDhuhr(2026, 3, 8) - isbDhuhr(2026, 3, 7) === 60,
+   "spring forward moves Dhuhr by one hour, got " + (isbDhuhr(2026, 3, 8) - isbDhuhr(2026, 3, 7)));
+ok(isbDhuhr(2026, 10, 31) - isbDhuhr(2026, 11, 1) === 60,
+   "fall back moves Dhuhr by one hour, got " + (isbDhuhr(2026, 10, 31) - isbDhuhr(2026, 11, 1)));
+ok(Math.abs(isbDhuhr(2026, 11, 2) - isbDhuhr(2026, 11, 1)) <= 2,
+   "the day after fall back only drifts with the sun");
+
+ok(PT.fit({ year: 2026, month: 11, day: 15, lat: 91, lon: 0, tzHours: -5,
+            observed: { fajr: "5:30", dhuhr: "12:00", asr: "3:00", maghrib: "5:00", isha: "6:30" } }).reason === "nosolve",
+   "a fit at latitude 91 cannot invent a day");
 
 // ---------------------------------------------------------------- report
 console.log(messages.join("\n") || "all checks passed");

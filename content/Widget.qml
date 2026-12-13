@@ -59,14 +59,16 @@ Item {
         spacing: 6
         visible: root.hasTimes
 
-        GlyphIcon {
+        Mark {
             id: glyph
             anchors.verticalCenter: parent.verticalCenter
             width: 12
             height: 12
-            name: (root.service && root.service.nextIsNight) ? "moon" : "sun"
+            role: (root.service && root.service.nextKey) ? root.service.nextKey : "dhuhr"
+            live: root.service && root.service.isNow
             color: (root.service && root.service.nextIsNight) ? Theme.moonGlow : Theme.sunGold
-            stroke: 2
+            stroke: 1.8
+            Behavior on color { ColorAnimation { duration: 220 } }
         }
 
         Text {

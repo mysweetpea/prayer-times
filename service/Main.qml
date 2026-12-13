@@ -60,6 +60,14 @@ Item {
     property real angleIsha: 0
     property int ishaInterval: 0
     property var activeMasjid: null
+    // set the moment a timetable is accepted, so the bar changes before the
+    // host finishes rewriting settings
+    property var adoptedMasjid: null
+    property bool forceMasjid: false
+    property real placeLat: 0
+    property real placeLon: 0
+    readonly property int adhanWindowMin: 10
+    readonly property int holidaySoonDays: 7
     // the panel's own view state: a settings write can make the host drop the
     // panel, and a reopened panel must come back where the user left it
     property bool uiSettingsOpen: false
@@ -142,6 +150,8 @@ Item {
     function parseMasjids(raw) {
         if (raw === null || raw === undefined || raw === "")
             return [];
+        if (Array.isArray(raw))
+            return raw;
         try {
             var list = JSON.parse(String(raw));
             return Array.isArray(list) ? list : [];
@@ -180,11 +190,35 @@ Item {
             list.push(entry);
         svc.pluginApi.saveSetting("masjids", JSON.stringify(list));
     }
+    function offsetOf(entry, key) {
+        var value = entry && entry.offsets ? entry.offsets[key] : 0;
+        return svc.bounded(value, -PT.LIMITS.offsetMinutes, PT.LIMITS.offsetMinutes, 0) | 0;
+    }
+    // show this masjid now, then persist it. The minute offsets are also
+    // written on their own keys so a host that drops the masjid list still
+    // shifts the day.
+    function adoptMasjid(entry) {
+        if (!entry || !entry.id)
+            return;
+        svc.adoptedMasjid = entry;
+        svc.forceMasjid = true;
+        svc.rebuild();
+    }
+    function releaseMasjid() {
+        svc.adoptedMasjid = null;
+        svc.forceMasjid = false;
+    }
     function putMasjid(entry) {
         if (!entry || !entry.id || !svc.pluginApi)
             return false;
+        svc.adoptMasjid(entry);
         svc.updateMasjid(entry);
         svc.pluginApi.saveSetting("city", "masjid:" + entry.id);
+        svc.pluginApi.saveSetting("offsetFajr", svc.offsetOf(entry, "fajr"));
+        svc.pluginApi.saveSetting("offsetDhuhr", svc.offsetOf(entry, "dhuhr"));
+        svc.pluginApi.saveSetting("offsetAsr", svc.offsetOf(entry, "asr"));
+        svc.pluginApi.saveSetting("offsetMaghrib", svc.offsetOf(entry, "maghrib"));
+        svc.pluginApi.saveSetting("offsetIsha", svc.offsetOf(entry, "isha"));
         return true;
     }
     function dropMasjid(id) {
@@ -277,7 +311,9 @@ Item {
     }
 
     function dayRow(date, todayKey, lat, lon, method, asr, highLat, offsets, weekdays) {
-        var values = timesFor(date, lat, lon, method, asr, highLat, offsets);
+        var values = PT.withAnchor(timesFor(date, lat, lon, method, asr, highLat, offsets),
+                                   svc.activeMasjid && svc.activeMasjid.anchor,
+                                   date.getFullYear(), date.getMonth() + 1, date.getDate());
         var key = date.getFullYear() + "-" + (date.getMonth() + 1) + "-" + date.getDate();
         var hijri = H.toHijri(date.getFullYear(), date.getMonth() + 1, date.getDate(), hijriAdjust);
         return {
@@ -327,7 +363,7 @@ Item {
                 if (value <= svc.now) {
                     // the 10 minute window means "this adhan is now"; sunrise is
                     // not an adhan, it only marks the end of Fajr
-                    if (svc.now - value < 10 && keys[i] !== "sunrise")
+                    if (svc.now - value < svc.adhanWindowMin && keys[i] !== "sunrise")
                         recent = item;
                     previous = item;
                 } else if (!next) {
@@ -403,6 +439,10 @@ Item {
         // a saved masjid carries its own coordinates, method and corrections, so
         // switching between several is one setting, not eight
         var masjid = svc.findMasjid(configuredCity, svc.parseMasjids(s("masjids", "")));
+        if (svc.forceMasjid && svc.adoptedMasjid)
+            masjid = svc.adoptedMasjid;
+        else if (!masjid && svc.adoptedMasjid && configuredCity === "masjid:" + svc.adoptedMasjid.id)
+            masjid = svc.adoptedMasjid;
         svc.activeMasjid = masjid;
         var cityId = autoCity ? detectedCityId : configuredCity;
         var fallbackCity = C.byId(detectedCityId) || C.guess("").city;
@@ -449,34 +489,40 @@ Item {
                             : (configuredMethod === "auto" ? city.method : configuredMethod);
         svc.methodId = method;
         var asr = (masjid ? masjid.asr : s("asr", "standard")) === "hanafi" ? 2 : 1;
-        svc.angleFajr = masjid ? bounded(masjid.fajrAngle, 5, 25, 0) : bounded(s("fajrAngle", 0), 5, 25, 0);
-        svc.angleIsha = masjid ? bounded(masjid.ishaAngle, 5, 25, 0) : bounded(s("ishaAngle", 0), 5, 25, 0);
-        svc.ishaInterval = masjid ? bounded(masjid.ishaInterval, 1, 180, 0) : 0;
+        svc.angleFajr = masjid ? bounded(masjid.fajrAngle, PT.LIMITS.angleMin, PT.LIMITS.angleMax, 0)
+                               : bounded(s("fajrAngle", 0), PT.LIMITS.angleMin, PT.LIMITS.angleMax, 0);
+        svc.angleIsha = masjid ? bounded(masjid.ishaAngle, PT.LIMITS.angleMin, PT.LIMITS.angleMax, 0)
+                               : bounded(s("ishaAngle", 0), PT.LIMITS.angleMin, PT.LIMITS.angleMax, 0);
+        svc.ishaInterval = masjid ? bounded(masjid.ishaInterval, 1, PT.LIMITS.ishaIntervalMax, 0) : 0;
         var highLat = s("highLat", "none");
         svc.clock24 = svc.flagOn(s("clock24", false));
         svc.hijriAdjust = bounded(s("hijriAdjust", 0), -1, 1, 0) | 0;
         var mo = (masjid && masjid.offsets) ? masjid.offsets : {};
+        var span = PT.LIMITS.offsetMinutes;
         var offsets = masjid ? {
-            fajr: bounded(mo.fajr, -30, 30, 0) | 0,
-            sunrise: bounded(mo.sunrise, -30, 30, 0) | 0,
-            dhuhr: bounded(mo.dhuhr, -30, 30, 0) | 0,
-            asr: bounded(mo.asr, -30, 30, 0) | 0,
-            maghrib: bounded(mo.maghrib, -30, 30, 0) | 0,
-            isha: bounded(mo.isha, -30, 30, 0) | 0
+            fajr: bounded(mo.fajr, -span, span, 0) | 0,
+            sunrise: bounded(mo.sunrise, -span, span, 0) | 0,
+            dhuhr: bounded(mo.dhuhr, -span, span, 0) | 0,
+            asr: bounded(mo.asr, -span, span, 0) | 0,
+            maghrib: bounded(mo.maghrib, -span, span, 0) | 0,
+            isha: bounded(mo.isha, -span, span, 0) | 0
         } : {
-            fajr: bounded(s("offsetFajr", 0), -30, 30, 0) | 0,
-            sunrise: bounded(s("offsetSunrise", 0), -30, 30, 0) | 0,
-            dhuhr: bounded(s("offsetDhuhr", 0), -30, 30, 0) | 0,
-            asr: bounded(s("offsetAsr", 0), -30, 30, 0) | 0,
-            maghrib: bounded(s("offsetMaghrib", 0), -30, 30, 0) | 0,
-            isha: bounded(s("offsetIsha", 0), -30, 30, 0) | 0
+            fajr: bounded(s("offsetFajr", 0), -span, span, 0) | 0,
+            sunrise: bounded(s("offsetSunrise", 0), -span, span, 0) | 0,
+            dhuhr: bounded(s("offsetDhuhr", 0), -span, span, 0) | 0,
+            asr: bounded(s("offsetAsr", 0), -span, span, 0) | 0,
+            maghrib: bounded(s("offsetMaghrib", 0), -span, span, 0) | 0,
+            isha: bounded(s("offsetIsha", 0), -span, span, 0) | 0
         };
+        svc.placeLat = lat;
+        svc.placeLon = lon;
 
         var keys = svc.prayerKeys;
         var labels = svc.prayerLabels;
         var todayDate = new Date(y, m - 1, d, 12);
         var tomorrowDate = new Date(y, m - 1, d + 1, 12);
-        var todayTimes = timesFor(todayDate, lat, lon, method, asr, highLat, offsets);
+        var todayTimes = PT.withAnchor(timesFor(todayDate, lat, lon, method, asr, highLat, offsets),
+                                       masjid && masjid.anchor, y, m, d);
         var tomorrowTimes = timesFor(tomorrowDate, lat, lon, method, asr, highLat, offsets);
         svc.today = todayTimes || ({});
         svc.tomorrow = tomorrowTimes || ({});
@@ -527,7 +573,7 @@ Item {
         svc.holidayRows = hrows;
         svc.holidayToday = H.holidayFor(hijri) || "";
         var followingHoliday = H.nextHoliday(y, m, d, 400, svc.hijriAdjust);
-        svc.holidaySoon = svc.holidayToday !== "" || (!!followingHoliday && followingHoliday.inDays <= 7);
+        svc.holidaySoon = svc.holidayToday !== "" || (!!followingHoliday && followingHoliday.inDays <= svc.holidaySoonDays);
         svc.nextHolidayText = followingHoliday
             ? followingHoliday.name + " in " + followingHoliday.inDays + " day" + (followingHoliday.inDays === 1 ? "" : "s")
             : "";
@@ -558,7 +604,13 @@ Item {
         updateClock(date);
     }
 
-    onStChanged: rebuild()
+    onStChanged: {
+        if (svc.forceMasjid && svc.adoptedMasjid
+                && String(s("city", "")) === "masjid:" + svc.adoptedMasjid.id
+                && svc.findMasjid(s("city", ""), svc.parseMasjids(s("masjids", ""))))
+            svc.forceMasjid = false;
+        rebuild();
+    }
     Component.onCompleted: rebuild()
 
     Timer {
