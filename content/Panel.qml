@@ -637,8 +637,9 @@ Item {
                 required property var modelData
                 width: segText.implicitWidth + 14 * root.s
                 height: root.m.ctrlH
+                radius: height / 2
                 color: modelData.value === seg.current
-                    ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14) : "transparent"
+                    ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18) : "transparent"
                 border.width: 1 * root.s
                 border.color: modelData.value === seg.current ? Theme.accent : Theme.hair
                 Text {
@@ -686,9 +687,10 @@ Item {
             Rectangle {
                 width: root.m.ctrlH
                 height: root.m.ctrlH
+                radius: height / 2
                 color: minusHover.hovered ? Theme.ghost : "transparent"
                 border.width: 1 * root.s
-                border.color: Theme.hair
+                border.color: minusHover.hovered ? Theme.dim : Theme.hair
                 Text {
                     anchors.centerIn: parent
                     text: "−"
@@ -712,9 +714,10 @@ Item {
             Rectangle {
                 width: root.m.ctrlH
                 height: root.m.ctrlH
+                radius: height / 2
                 color: plusHover.hovered ? Theme.ghost : "transparent"
                 border.width: 1 * root.s
-                border.color: Theme.hair
+                border.color: plusHover.hovered ? Theme.dim : Theme.hair
                 Text {
                     anchors.centerIn: parent
                     text: "+"
@@ -800,22 +803,26 @@ Item {
         property string label: ""
         property bool ghost: false
         signal tapped()
-        width: btnText.implicitWidth + 26 * root.s
-        height: 26 * root.s
+        width: btnText.implicitWidth + 22 * root.s
+        height: 24 * root.s
 
         Rectangle {
             anchors.fill: parent
             radius: height / 2
-            color: Theme.ghost
-            opacity: btnHover.hovered ? 0.55 : 0.22
-            Behavior on opacity { NumberAnimation { duration: 90 } }
+            color: btn.ghost ? Theme.ghost : Theme.accent
+            opacity: btn.ghost
+                ? (btnHover.hovered ? 0.5 : 0.28)
+                : (btnHover.hovered ? 0.34 : 0.2)
+            Behavior on opacity { NumberAnimation { duration: root.m.fade } }
         }
         Rectangle {
             anchors.fill: parent
             radius: height / 2
             color: "transparent"
             border.width: 1
-            border.color: btnHover.hovered ? Theme.accent : Theme.hair
+            border.color: btn.ghost
+                ? (btnHover.hovered ? Theme.dim : Theme.hair)
+                : Theme.accent
         }
         Text {
             id: btnText
@@ -823,7 +830,7 @@ Item {
             text: btn.label
             color: btn.ghost ? Theme.dim : Theme.accent
             font.family: Theme.font
-            font.pixelSize: 10 * root.s
+            font.pixelSize: 11 * root.s
         }
         HoverHandler { id: btnHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: btn.tapped() }
@@ -971,33 +978,16 @@ Item {
         Item {
             id: header
             width: parent.width
-            height: 26 * root.s
+            height: 30 * root.s
 
-            Row {
+            ActionButton {
                 id: backBtn
                 visible: root.settingsOpen && root.picker !== ""
                 width: visible ? implicitWidth : 0
-                height: parent.height
-                spacing: 3 * root.s
                 anchors.verticalCenter: parent.verticalCenter
-
-                Mark {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 12 * root.s
-                    height: 12 * root.s
-                    role: "back"
-                    color: Theme.accent
-                }
-                Text {
-                    id: backText
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.backLabel()
-                    color: Theme.accent
-                    font.family: Theme.font
-                    font.pixelSize: 11 * root.s
-                }
-                TapHandler { onTapped: root.leavePicker() }
-                Hit {}
+                ghost: true
+                label: root.backLabel()
+                onTapped: root.leavePicker()
             }
 
             Text {
@@ -1053,16 +1043,11 @@ Item {
                     font.pixelSize: 9.5 * root.s
                 }
 
-                Text {
+                ActionButton {
                     visible: !root.settingsOpen
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Setup"
-                    color: setupHover.hovered ? Theme.bright : Theme.accent
-                    font.family: Theme.font
-                    font.pixelSize: 11 * root.s
-                    HoverHandler { id: setupHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: root.openSettings() }
-                    Hit {}
+                    label: "Setup"
+                    onTapped: root.openSettings()
                 }
 
                 ActionButton {
@@ -1940,30 +1925,23 @@ Item {
                             label: "Use these times"
                             onTapped: root.calibrate()
                         }
-                        Text {
+                        ActionButton {
                             visible: root.selectedMasjid() !== null
                             anchors.right: parent.right
-                            anchors.rightMargin: 6 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Forget this masjid"
-                            color: forgetHover.hovered ? Theme.dim : Theme.faint
-                            font.family: Theme.font
-                            font.pixelSize: 9 * root.s
-                            HoverHandler { id: forgetHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler {
-                                onTapped: {
-                                    var m = root.selectedMasjid();
-                                    if (!m)
-                                        return;
-                                    root.service.closePanelNow();
-                                    root.service.dropMasjid(m.id);
-                                    root.calMsg = "";
-                                    root.calGood = false;
-                                    root.calTimes = ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" });
-                                    root.picker = "";
-                                }
+                            ghost: true
+                            label: "Forget this masjid"
+                            onTapped: {
+                                var m = root.selectedMasjid();
+                                if (!m || !root.service)
+                                    return;
+                                root.service.closePanelNow();
+                                root.service.dropMasjid(m.id);
+                                root.calMsg = "";
+                                root.calGood = false;
+                                root.calTimes = ({ fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" });
+                                root.picker = "";
                             }
-                            Hit {}
                         }
                     }
                     Text {
