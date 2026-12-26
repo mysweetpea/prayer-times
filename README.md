@@ -17,12 +17,14 @@ Local prayer times, Hijri dates, Islamic holidays and Qibla for the Ryoku QS Bar
 - **Setup** in the header is the only door to settings. It opens on four
   groups: Place, Calculation, Display, and minute adjustments. Place is a
   searchable list (saved masjids, then cities). A new masjid is two steps —
-  where it is, then today's times — and Back returns to that list. Done is
-  the only control that writes, and it closes the panel. Today, Week, Month
+  where it is, then today's times — and Back returns to that list. Done (or
+  Use these times in the masjid form) is the only control that writes, and it
+  closes the panel. Today, Week, Month
   and Holidays stay in one bar under the date, in the same place on every page.
-- 45 preset cities and ten calculation methods (MWL, ISNA, Egyptian, Karachi,
-  Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia). Each preset defaults to
-  the convention that country actually uses.
+- 45 preset cities and nine calculation methods (MWL, ISNA, Egyptian, Karachi,
+  Umm al-Qura, Dubai, Diyanet, Southeast Asia, Russia), plus Auto to use the
+  convention of the chosen place. Each preset defaults to the convention that
+  country actually uses.
 - **Any local masjid, matched from its own timetable.** Setup → Place →
   "New masjid…" takes a name, a place and today's five times. Coordinates can
   be `39.29`, `39.29 N` or a maps paste (`39.29, -76.61`) into either field.
@@ -50,14 +52,15 @@ day. Sampling once a day is what most implementations do, and it leaves the
 horizon events up to two minutes late at mid latitudes — by the time the sun
 reaches the angle, the declination has already moved.
 
-`tests/engine-test.js` checks three things:
+`tests/engine-test.js` checks four things:
 
 1. **The sky.** An independent ephemeris computes the sun's altitude at the times
    this engine reports; every Fajr, Sunrise, Maghrib and Isha must land within 45
    seconds of the true crossing of its angle. That is the real gate: it fails if
    the maths drifts, whatever a reference app happens to print.
-2. **A reference implementation.** 23 canned AlAdhan responses across eight
-   methods, five cities, a DST boundary and both polar cases, within one minute
+2. **A reference implementation.** 25 canned AlAdhan responses across nine
+   methods and eleven cities — London and Karachi to Sydney, Auckland, Denver and
+   Tromsø — including a DST boundary and both polar cases, within one minute
    (two for Asr, where this engine's per-event sampling is deliberately more
    precise than the reference's once-a-day sample). One fixture pins the
    high-latitude angle rule against AlAdhan's own default at Stockholm midsummer.
@@ -72,15 +75,28 @@ reaches the angle, the declination has already moved.
 
 ## Install
 
+Ryoku's store no longer lists bar plugins — its v1 plugins catalogue is frozen
+at 1.4.0 on the `old` branch — so install from this repository:
+
 ```sh
-ryoku plugin add <git-url> --bar --yes
+ryoku plugin add https://github.com/mysweetpea/prayer-times --bar --yes
 ```
+
+That validates the plugin, installs it through Ryostore's receipted install, and
+puts it on the QS Bar next to the clock; it then shows under **Ryoku Settings →
+Apps → Add-ons**. It needs a bar style that hosts `topbarGlyph` plugins (QS Bar
+or Karuma).
+
+- Update: `ryoku plugin remove prayer-times`, then run the same command again.
+- Remove: `ryoku plugin remove prayer-times`.
+- The command refuses when the id is already installed, so remove first. Removing
+  also forgets the plugin's placement and settings in `~/.config/ryoku/plugins.json`.
 
 ## Settings
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `city` | choice | `auto` | Preset city, `custom` for your own masjid, or `auto` to detect from the system timezone. |
+| `city` | choice | `auto` | `auto` (system timezone), `custom` (a new masjid), a preset city id, or `masjid:<id>` for a saved masjid. |
 | `placeName` | text | `""` | The masjid's name, shown in the header when `city` is `custom`. |
 | `latitude` | text | `""` | Latitude override; empty uses the city. Required for `custom`. |
 | `longitude` | text | `""` | Longitude override; empty uses the city. Required for `custom`. |
@@ -93,7 +109,10 @@ ryoku plugin add <git-url> --bar --yes
 | `offsetAsr` | int | `0` | Asr adjustment in minutes, from -30 to 30. |
 | `offsetMaghrib` | int | `0` | Maghrib adjustment in minutes, from -30 to 30. |
 | `offsetIsha` | int | `0` | Isha adjustment in minutes, from -30 to 30. |
-| `display` | choice | `full` | Bar content: `full`, `time` or `name`. |
+| `fajrAngle` | number | `0` | Fajr twilight angle solved from a masjid's timetable; `0` uses the method's angle. |
+| `ishaAngle` | number | `0` | Isha twilight angle solved from a masjid's timetable; `0` uses the method's angle. |
+| `masjids` | text | `""` | Saved masjids (name, coordinates, angles, anchor day, offsets) as JSON; written by the panel. |
+| `display` | choice | `full` | Bar content: `full` (name, time and countdown), `time` (name and time) or `name` (name only). |
 | `clock24` | toggle | `false` | Use a 24-hour clock instead of AM/PM. |
 | `hijriAdjust` | int | `0` | Shift the Hijri date by -1, 0 or 1 day. |
 
@@ -135,7 +154,7 @@ Clicking the glyph opens a 380 px panel. Today, Week, Month and Holidays sit in 
 While the panel is open the clock ticks once a second so the countdown runs;
 collapsed, it wakes twice a minute.
 
-The city header shows an `AUTO` tag while the location comes from the system
+The city header shows an `auto` tag while the location comes from the system
 timezone — a zone is not a city, so that is a starting point, not an answer.
 
 ## Matching a masjid's own timetable
@@ -204,7 +223,7 @@ The plugin runs inside the shell process with your own privileges. What it can a
 
 - **No network.** No sockets, no `fetch`, no `curl`, no telemetry — the times are pure arithmetic.
 - **No file writes.** Nothing is stored on disk; settings live in Ryoku's own plugin store.
-- **No shell.** The only external command is `readlink -f /etc/localtime`, run once as an argv array (never through a shell) to guess the city.
+- **No shell.** The plugin itself runs one external command: `readlink -f /etc/localtime`, run once as an argv array (never through a shell) to guess the city. The optional `bin/prayer-times` CLI is a Node script for Waybar users; the widget never runs it.
 - **No dynamic code.** No `eval`, no `new Function`, no QML created from strings.
 - **Plain text only.** Nothing is rendered as rich text or HTML, so a setting value cannot inject markup.
 - **Settings are range-checked.** Latitude, longitude, timezone offset, the calendar date, per-prayer offsets and the Hijri shift outside their valid ranges are rejected instead of feeding nonsense into the maths.
@@ -216,8 +235,8 @@ CI pins both GitHub Actions to commit SHAs, runs with `contents: read`, and fail
 
 - Prayer algorithm: PrayTimes.org.
 - Umm al-Qura table: [dralshehri/hijri-converter](https://github.com/dralshehri/hijri-converter), MIT.
-  The upstream copyright and permission notice is reproduced in `lib/hijri.js` (the
-  store does not install README/LICENSE for plugins, so the notice ships with the module).
+  The upstream copyright and permission notice is reproduced inside `lib/hijri.js` so
+  it travels with the module wherever the plugin is installed.
 - City coordinates: OpenStreetMap.
 
 ## Licence
